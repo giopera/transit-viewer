@@ -153,6 +153,43 @@
     return { arcs: best, open, choices: found.size, hub };
   }
 
+  /* Una direzione sola: le way senza verso si percorrono nell'ordine in cui sono elencate.
+     Il verso lo dice la way seguente, o la precedente per l'ultima; se non basta, le fermate. */
+  function orient(path, stops) {
+    const ends = (w) => (w.closed ? w.nodes : [w.nodes[0], w.nodes[w.nodes.length - 1]]);
+    return path.map((w, k) => {
+      if (w.dir || w.closed) return w;
+      const [a, b] = ends(w), next = path[k + 1] ? ends(path[k + 1]) : [], prev = path[k - 1] ? ends(path[k - 1]) : [];
+      if (next.includes(b) !== next.includes(a)) return { ...w, dir: next.includes(b) ? 1 : -1 };
+      if (prev.includes(a) !== prev.includes(b)) return { ...w, dir: prev.includes(a) ? 1 : -1 };
+      const first = stops[0]?.at, last = stops[stops.length - 1]?.at, [p, q] = [w.xy[0], w.xy[w.xy.length - 1]];
+      return { ...w, dir: first && metres(first, q) + metres(last, p) < metres(first, p) + metres(last, q) ? -1 : 1 };
+    });
+  }
+
+  // Se le way sono già in fila, il percorso è l'elenco dei membri. Altrimenti null.
+  function inOrder(path) {
+    const runs = [];
+    let at = null;
+    for (const [k, w] of path.entries()) {
+      const end = w.nodes.length - 1;
+      let i, j;
+      if (w.closed) {
+        const next = path[k + 1], out = next && w.nodes.findIndex((n) => (next.closed ? next.nodes : [next.nodes[0], next.nodes[next.nodes.length - 1]]).includes(n));
+        i = at === null ? 0 : w.nodes.indexOf(at);
+        j = next ? out : i;
+      } else {
+        i = at === null ? (w.dir < 0 ? end : 0) : at === w.nodes[0] ? 0 : at === w.nodes[end] ? end : -1;
+        j = end - i;
+        if (w.dir && i >= 0 && (j - i) * w.dir < 0) return null; // contromano
+      }
+      if (i < 0 || j < 0) return null;
+      runs.push(run(w, i, j));
+      at = w.nodes[j];
+    }
+    return runs;
+  }
+
   // Gli archi diventano tratti, con le rotatorie attraversate.
   function toRuns(arcs, hub) {
     const out = [];
@@ -363,6 +400,12 @@
     return all.filter((x) => x && x[0].node !== x[1].node);
   }
 
+  // Da dove parte la prima way a dove arriva l'ultima.
+  function firstLast(path) {
+    const a = path[0], b = path[path.length - 1];
+    return [{ node: a.nodes[a.dir < 0 ? a.nodes.length - 1 : 0] }, { node: b.nodes[b.dir < 0 ? 0 : b.nodes.length - 1] }];
+  }
+
   // Dove una fermata cade lungo una direzione.
   function locate(stop, trip) {
     let best = null, along = 0;
@@ -420,18 +463,48 @@
   }
 
   // ------------------------------------------------------------ conversione
+  // Senza ruoli: la relazione vale per i due sensi se almeno un quarto delle fermate serve solo
+  // l'andata e un quarto solo il ritorno. Senza fermate conta se la route_master ha altre relazioni.
+  // Un percorso che torna da dove è partito li comprende già.
+  async function bothWays(data, masters) {
+    const p = read(data), listed = inOrder(orient(p.path, p.stops));
+    if (data.relation.tags.roundtrip === "yes" || (listed && start(listed[0]) === finish(listed[listed.length - 1]))) return false;
+    let both;
+    try {
+      both = await convert(data, { single: false });
+    } catch (err) {
+      if (err instanceof Refusal) return false;
+      throw err;
+    }
+    if (both.trips.length < 2) return false;
+    if (!both.stops.length) return !masters.some((m) => m.members.some((x) => x.type === "relation" && x.ref !== data.relation.id));
+    const [a, b] = both.trips.map((t) => t.stops);
+    const own = (l, other) => l.filter((x) => !other.includes(x)).length;
+    return Math.min(own(a, b), own(b, a)) >= both.stops.length / 4;
+  }
+
   /* options.termini: indici in stops dei due capolinea scelti a mano.
      options.fetchRoads(bbox): le strade di OSM in un riquadro, {ways, nodes}.
-     options.masters: le route_master che contengono già la relazione. */
+     options.masters: le route_master che contengono già la relazione.
+     options.single: true una direzione sola, nell'ordine dei membri; false tutte e due.
+     Se manca si decide qui: i ruoli forward e backward dicono che ci sono tutte e due;
+     senza ruoli lo dicono le fermate, vedi bothWays. */
   async function convert(data, options = {}) {
     const { relation } = data, tags = relation.tags;
-    const p = read(data), warnings = [];
     const masters = options.masters || [];
-    if (masters.length > 1) refuse("La relazione è in più di una route_master: va sistemato prima a mano.");
+    const roles = relation.members.some((m) => m.type === "way" && ["forward", "backward"].includes(m.role));
+    if (!roles && options.single === undefined) return convert(data, { ...options, single: !(await bothWays(data, masters)) });
+    const p = read(data), warnings = [], single = !!options.single;
+    if (single) p.path = orient(p.path, p.stops);
     const ctx = { ...p, fetchRoads: options.fetchRoads, repairs: 0, repaired: [] };
 
     let trips = null, circular = false;
-    const e = exact(p.path);
+    const listed = single && !options.termini && inOrder(p.path);
+    if (listed) {
+      trips = [{ runs: listed }];
+      circular = tags.roundtrip === "yes" || start(listed[0]) === finish(listed[listed.length - 1]);
+    }
+    const e = !trips && exact(p.path);
     if (e && !options.termini) {
       const dirs = new Map();
       let total = 0, twice = 0;
@@ -460,11 +533,11 @@
       ctx.path = ways;
       const wrong = (r) => badLength(r) / r.length;
       let best = null;
-      for (const [a, b] of termini(p, tags, options.termini)) {
-        let ends = [[a.node, b.node], [b.node, a.node]], list = ends.map(([x, y]) => route(ways, x, y, { wrong: true }));
-        if (!list[0] || !list[1]) continue;
+      for (const [a, b] of single && !options.termini ? [firstLast(p.path)] : termini(p, tags, options.termini)) {
+        let ends = single ? [[a.node, b.node]] : [[a.node, b.node], [b.node, a.node]], list = ends.map(([x, y]) => route(ways, x, y, { wrong: true }));
+        if (list.includes(null)) continue;
         // Quasi tutta contromano: la relazione descrive una direzione sola.
-        const k = wrong(list[0]) <= wrong(list[1]) ? 0 : 1, alone = wrong(list[1 - k]) > 0.6;
+        const k = single || wrong(list[0]) <= wrong(list[1]) ? 0 : 1, alone = !single && wrong(list[1 - k]) > 0.6;
         const against = list.reduce((s, r) => s + badLength(r), 0); // anche quella della direzione scartata
         if (alone) { list = [list[k]]; ends = [ends[k]]; }
         detours(ways, ends, list);
@@ -484,6 +557,8 @@
         text: `${lost.length === 1 ? "Una strada della relazione non è finita" : `${lost.length} strade della relazione non sono finite`} in nessuna direzione, per circa ${round(lost.reduce((s, w) => s + lengthOf(w.xy), 0))}: controlla se il percorso ci passa.` });
     }
 
+    if (trips.length === 2 && masters.length > 1) refuse("La relazione è in più di una route_master: va sistemato prima a mano.");
+
     // Way usate solo in parte: in PTv2 andrebbero divise.
     const partial = new Map();
     for (const t of trips) t.runs.forEach((r, i) => {
@@ -497,16 +572,21 @@
     assign(p, trips, warnings);
     if (!p.stops.length) warnings.push({ code: "no_stops", text: "La relazione non ha fermate: vanno aggiunte." });
     if (p.corrected) ctx.corrected = p.corrected;
-    label(trips, tags, circular);
-    return { trips, circular, warnings, corrected: p.corrected, repaired: ctx.repaired, stops: p.stops, master: masters[0] || null, osc: osc(relation, trips, masters[0], circular) };
+    // Senza ruoli l'andata è quella nell'ordine dei membri.
+    if (!roles && trips.length === 2) {
+      const pos = (x) => p.path.findIndex((w) => w.id === x.id), l = trips[0].runs;
+      if (pos(l[0]) > pos(l[l.length - 1])) trips.reverse();
+    }
+    label(trips, tags, circular, !roles);
+    return { trips, circular, roles, warnings, corrected: p.corrected, repaired: ctx.repaired, stops: p.stops, master: masters[0] || null, osc: osc(relation, trips, masters[0], circular) };
   }
 
   // Nomi e capolinea delle direzioni, presi dai tag e dalle fermate di OSM.
-  function label(trips, tags, circular) {
+  function label(trips, tags, circular, sorted) {
     const ends = (t) => { const l = t.stops.map(stopName).filter(Boolean); return [l[0] || "", l[l.length - 1] || ""]; };
     const [first, last] = ends(trips[0]);
     let from = tags.from || first, to = tags.to || last;
-    if (trips.length === 2 && tags.from && tags.to) {
+    if (trips.length === 2 && tags.from && tags.to && !sorted) {
       if (sameName(tags.from, tags.to)) [from, to] = [first || tags.from, last || tags.to];
       else if ((sameName(tags.from, last) && !sameName(tags.from, first)) || (sameName(tags.to, first) && !sameName(tags.to, last))) trips.reverse(); // la prima è quella dei tag
     }

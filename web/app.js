@@ -554,7 +554,7 @@
 
   // ---------------------------------------------------------------- da PTv1 a PTv2 (convert.js)
   const has = (d, code) => d.issues.some((i) => i.code === code);
-  const convertible = (d) => !!d.osm && has(d, "old_scheme") && ["ok", "info"].includes(d.health) && !has(d, "outside") && !has(d, "fixme");
+  const convertible = (d) => !!d.osm && (d.scheme === "v1" || has(d, "old_scheme")) && ["ok", "info"].includes(d.health) && !has(d, "outside") && !has(d, "fixme");
   const TRIP_COLOR = ["#2563eb", "#ea580c", "#16a34a", "#c026d3", "#0891b2", "#ca8a04", "#e11d48", "#7c3aed"];
 
   let opener = ""; // il pulsante che ha aperto la vista a parte
@@ -626,7 +626,7 @@
     box.querySelector("[data-josm]").addEventListener("click", (e) => toJOSM(e.currentTarget, id));
   }
 
-  async function convert(d, box, loaded, termini) {
+  async function convert(d, box, loaded, choice = {}) { // choice: { termini, single } scelti a mano
     const C = window.PTV2, wait = (text) => { box.innerHTML = `<div class="muted" role="status">${text}</div>`; };
     const here = () => box.isConnected; // intanto si può tornare indietro o chiudere
     try {
@@ -638,20 +638,20 @@
         return;
       }
       wait("Cerco il percorso delle due direzioni…");
-      const r = await C.convert(loaded.data, { masters: loaded.masters, fetchRoads: C.fetchRoads, termini });
-      if (here()) showConversion(d, box, loaded, r, termini);
+      const r = await C.convert(loaded.data, { masters: loaded.masters, fetchRoads: C.fetchRoads, ...choice });
+      if (here()) showConversion(d, box, loaded, r, choice);
     } catch (err) {
       if (!here()) return;
       box.innerHTML = err instanceof C.Refusal ? `<div>Non si può convertire in automatico. ${esc(err.message)}</div>`
         : `<div>OpenStreetMap non risponde.</div><button type="button" class="more" data-convert>Riprova</button>`;
-      box.querySelector("[data-convert]")?.addEventListener("click", () => convert(d, box, loaded, termini));
+      box.querySelector("[data-convert]")?.addEventListener("click", () => convert(d, box, loaded, choice));
     }
   }
 
   // Una fermata può avere la banchina, il punto sulla strada o tutti e due.
   const stopCount = (list) => { const n = list.filter((s) => s.platform).length; return Math.max(n, list.length - n); };
-  function showConversion(d, box, loaded, r, termini) {
-    const C = window.PTV2, two = r.trips.length === 2, incomplete = r.warnings.some((w) => ["gap", "unused", "one_way"].includes(w.code));
+  function showConversion(d, box, loaded, r, choice) {
+    const C = window.PTV2, { termini } = choice, two = r.trips.length === 2, incomplete = r.warnings.some((w) => ["gap", "unused", "one_way"].includes(w.code));
     const names = two ? ["Andata", "Ritorno"] : [r.circular ? "Circolare" : "Direzione Unica"];
     map.getSource("sel-line").setData(fc(r.trips.map((t, n) => ({ type: "Feature", properties: { color: TRIP_COLOR[n], offset: two ? 3 : 0 }, geometry: { type: "MultiLineString", coordinates: t.lines } }))));
     map.getSource("sel-issues").setData(empty);
@@ -663,6 +663,8 @@
     box.innerHTML = `${incomplete ? '<div class="ptv2-warn"><b>Risultato incompleto.</b> Il percorso non è tutto ricostruibile: prima di caricare il file inserisci in JOSM le strade giuste nei punti qui sotto.</div>' : ""}
       <ul class="trips">${r.trips.map((t, n) => `<li style="--c:${TRIP_COLOR[n]}"><b>${names[n]}</b> ${esc(t.from || "?")} → ${esc(t.to || "?")}<small>${metres(Math.round(t.length))}, ${plural(stopCount(t.stops), "fermata", "fermate")}</small></li>`).join("")}</ul>
       <div class="editors"><button type="button" class="ed primary" data-osc>${incomplete ? "Scarica .osc Incompleto" : "Scarica .osc"}</button></div>
+      ${r.roles || r.circular ? "" : `<div class="small-note">${two ? "I membri non dicono la direzione: dalle fermate sembrano esserci tutte e due." : "La relazione descrive una direzione sola: il file aggiorna questa."}
+        <button type="button" class="more" data-single="${two}">${two ? "Tieni Una Direzione" : "Aggiungi Il Ritorno"}</button></div>`}
       ${done.length ? `<div class="small-note">Corretto: ${done.join("; ")}.${r.repaired.length ? ' <button type="button" class="more" data-fixed>Mostra</button>' : ""}</div>` : ""}
       ${r.warnings.length ? `<ul class="issues">${r.warnings.map((w, i) => `<li style="--c:${COLOR[w.code === "gap" ? "error" : "warning"]}"><span class="lv"></span><span class="tx">${esc(w.text)}</span>
         ${places(w) ? `<button type="button" data-warning="${i}">Mostra</button>` : ""}</li>`).join("")}</ul>` : ""}
@@ -678,8 +680,9 @@
     }
     box.querySelector("[data-again]")?.addEventListener("click", () => {
       const l = [...picks].map((p) => Number(p.value));
-      if (l[0] !== l[1]) convert(d, box, loaded, l);
+      if (l[0] !== l[1]) convert(d, box, loaded, { ...choice, termini: l });
     });
+    box.querySelector("[data-single]")?.addEventListener("click", (e) => convert(d, box, loaded, { single: e.currentTarget.dataset.single === "true" }));
     box.querySelector("[data-osc]").addEventListener("click", () => {
       const a = document.createElement("a");
       a.href = URL.createObjectURL(new Blob([r.osc], { type: "application/xml" }));
