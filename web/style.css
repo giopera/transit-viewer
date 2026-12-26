@@ -3,6 +3,7 @@
 /* ---------- legenda */
 .lg-item .swatch.ring { border: 3px solid; }
 .lg-item .swatch.kind { border-radius: 4px; background: var(--accent); }
+.lg-item .swatch.scheme { display: grid; place-items: center; border-radius: 4px; background: var(--raised); box-shadow: inset 0 0 0 1px var(--muted); color: var(--fg); font-size: 9px; font-weight: 700; line-height: 1; }
 .pie-details .sw.ring { border: 2px solid; }
 .issue-filter { display: block; margin: 4px 8px 8px; color: var(--muted); font-size: 12.5px; font-weight: 600; }
 .issue-filter select { display: block; width: 100%; margin-top: 4px; padding: 7px 8px; border: 1px solid var(--line); border-radius: 10px; background: var(--field); color: var(--fg); font: inherit; font-size: 13.5px; font-weight: 400; }
@@ -21,6 +22,7 @@
 .issues small { display: block; color: var(--muted); font-size: 12.5px; }
 .issues button, .more { align-self: center; flex: none; padding: 4px 10px; border: 1px solid var(--line); border-radius: 9px; background: var(--raised); color: var(--fg); font: inherit; font-size: 12.5px; cursor: pointer; }
 .issues button:hover, .more:hover { background: var(--hover); }
+.more[aria-pressed="true"] { border-color: var(--accent); background: var(--accent); color: var(--on-accent); }
 
 .stops { margin: 6px 0 0; padding: 0; list-style: none; font-size: 13px; }
 .stops li { position: relative; padding: 4px 0 4px 22px; overflow-wrap: anywhere; cursor: pointer; }
@@ -30,20 +32,25 @@
 .stops li.missing::before { background: var(--surface); box-shadow: inset 0 0 0 2.5px var(--c); }
 .stops small { display: block; color: var(--muted); font-size: 12px; }
 
-/* ---------- da PTv1 a PTv2: una vista a parte, con solo la relazione */
+/* ---------- vista a parte (da PTv1 a PTv2, route_master): solo la relazione, con la scheda a sinistra */
 .focused .panel, .focused .maplibregl-marker { display: none; }
+@media (min-width: 721px) {
+  .focused .sheet { left: var(--gap); right: auto; }
+  .focused .maplibregl-ctrl-top-right { right: 2px; }
+}
 .popup [data-back] { margin-bottom: 10px; }
-#ptv2 { font-size: 13.5px; }
-#ptv2 > .more, #ptv2 > .small-note { margin-top: 8px; }
+#focus { font-size: 13.5px; }
+#focus > .more, #focus > .small-note { margin-top: 8px; }
 .ptv2-warn { margin: 6px 0; padding: 8px 10px; border-left: 4px solid #e11d48; border-radius: 6px; background: var(--raised); }
 .trips { margin: 6px 0; padding: 0; list-style: none; }
 .trips li { margin: 6px 0; padding-left: 10px; border-left: 4px solid var(--c); overflow-wrap: anywhere; }
+.trips .more { margin-top: 4px; }
 .trips small { display: block; color: var(--muted); font-size: 12.5px; }
 .termini { margin: 10px 0; }
 .termini summary { cursor: pointer; }
 .termini label { display: block; margin: 6px 0; }
 .termini select { display: block; width: 100%; padding: 6px 8px; border: 1px solid var(--line); border-radius: 9px; background: var(--field); color: var(--fg); font: inherit; }
-#ptv2 ol { padding-left: 18px; }
+#focus ol { padding-left: 18px; }
 
 .choices { margin: 8px 0 0; padding: 0; list-style: none; }
 .choices button { display: flex; align-items: center; gap: 4px; width: 100%; padding: 7px 4px; border: 0; border-bottom: 1px solid var(--line); background: none; color: var(--fg); font: inherit; font-size: 13.5px; text-align: left; cursor: pointer; }

@@ -38,7 +38,14 @@
     ["ferry", ["ferry"], "Traghetto", "Traghetti, vaporetti e battelli"],
     ["funicular", ["funicular"], "Funicolare", "Funicolari e ascensori inclinati"],
   ];
+  // Schema del trasporto pubblico: vale solo per le relazioni, non per le linee del solo orario.
+  const SCHEMES = [
+    ["v2", "2", "PTv2", "Una relazione per direzione, con public_transport:version=2"],
+    ["v1", "1", "PTv1", "Schema vecchio: lo dice il tag, oppure le strade hanno i ruoli forward e backward"],
+    ["unset", "?", "Non Indicato", "Manca public_transport:version e i ruoli non dicono quale schema è"],
+  ];
   const MODE_OF = Object.fromEntries(MODES.flatMap(([k, list]) => list.map((m) => [m, k])));
+  const SCHEME_NAME = { v1: "PTv1", v2: "PTv2" };
   const MODE_NAME = { bus: "Autobus", trolleybus: "Filobus", share_taxi: "Taxi Collettivo", tram: "Tram", subway: "Metropolitana", light_rail: "Metro Leggera",
     monorail: "Monorotaia", train: "Treno", ferry: "Traghetto", funicular: "Funicolare" };
 
@@ -106,12 +113,15 @@
   function plural(n, one, many) { return `${NUM.format(n)} ${n === 1 ? one : many}`; }
   function metres(m) { m = Number(m) || 0; return m >= 1000 ? `${NUM.format(Math.round(m / 100) / 10)} km` : `${NUM.format(m)} m`; }
 
-  // Filtri: "k:<mezzo>", "m:<confronto>", "h:<controllo>". Una relazione è visibile se
+  // Filtri: "k:<mezzo>", "m:<confronto>", "h:<controllo>", "s:<schema>". Una relazione è visibile se
   // tutte le sue categorie sono attive.
-  const ALL_KEYS = [...MODES.map(([t]) => "k:" + t), ...MATCH.map(([t]) => "m:" + t), ...HEALTH.map(([t]) => "h:" + t)];
+  const ALL_KEYS = [...MODES.map(([t]) => "k:" + t), ...MATCH.map(([t]) => "m:" + t), ...HEALTH.map(([t]) => "h:" + t), ...SCHEMES.map(([t]) => "s:" + t)];
   const saved = JSON.parse(localStorage.getItem("tv-filters") || "null");
   const enabled = new Set((saved || ALL_KEYS).filter((k) => ALL_KEYS.includes(k)));
-  const passes = (m, h, mode) => enabled.has("m:" + m) && enabled.has("h:" + h) && enabled.has("k:" + (MODE_OF[mode] || "bus"));
+  // Scelte salvate prima che ci fosse lo schema: tutti visibili.
+  if (!localStorage.getItem("tv-schemes")) { SCHEMES.forEach(([t]) => enabled.add("s:" + t)); localStorage.setItem("tv-schemes", "1"); }
+  // Le linee senza relazione non hanno uno schema: spariscono quando se ne sceglie uno.
+  const passes = (m, h, mode, scheme) => (scheme ? enabled.has("s:" + scheme) : m !== "feed_only" || SCHEMES.every(([t]) => enabled.has("s:" + t))) && enabled.has("m:" + m) && enabled.has("h:" + h) && enabled.has("k:" + (MODE_OF[mode] || "bus"));
 
   // ---------------------------------------------------------------- legenda
   const legendEl = document.getElementById("legend-items");
@@ -151,6 +161,7 @@
   const updateFiltered = () => UI.setFiltered(!!issueEl.value || !ALL_KEYS.every((k) => enabled.has(k)), showAll);
   legendGroup("Confronto Con L'Orario", "m:", MATCH, (c) => `<span class="swatch" style="background:${c}"></span>`);
   legendGroup("Controllo Su OSM", "h:", HEALTH, (c) => `<span class="swatch ring" style="border-color:${c}"></span>`);
+  legendGroup("Schema Su OSM", "s:", SCHEMES, (c) => `<span class="swatch scheme">${c}</span>`);
   legendGroup("Mezzo", "k:", MODES, () => '<span class="swatch kind"></span>');
   updateFiltered();
 
@@ -321,13 +332,13 @@
       for (const f of t.features) {
         const p = f.properties;
         // Da vicino chi ha un percorso si vede come linea: il punto sarebbe un doppione.
-        if (seen.has(p.id) || (withLines && p.line) || !passes(p.match, p.health, p.mode)) continue;
+        if (seen.has(p.id) || (withLines && p.line) || !passes(p.match, p.health, p.mode, p.scheme)) continue;
         seen.add(p.id);
         points.push(UI.withPoint(f));
       }
     }
     map.getSource("routes").setData(fc(points));
-    map.getSource("lines").setData(withLines && lineTiles ? fc(lineTiles.features().filter((f) => passes(f.properties.match, f.properties.health, f.properties.mode))) : empty);
+    map.getSource("lines").setData(withLines && lineTiles ? fc(lineTiles.features().filter((f) => passes(f.properties.match, f.properties.health, f.properties.mode, f.properties.scheme))) : empty);
     renderClusters(clusters);
   }
 
@@ -341,8 +352,8 @@
       const counts = {}, health = {};
       let total = 0;
       for (const [key, n] of Object.entries(f.properties.counts)) {
-        const [m, h, mode] = key.split("|");
-        if (!n || !passes(m, h, mode)) continue;
+        const [m, h, mode, scheme] = key.split("|");
+        if (!n || !passes(m, h, mode, scheme)) continue;
         counts[m] = (counts[m] || 0) + n;
         health[h] = (health[h] || 0) + n;
         total += n;
@@ -437,7 +448,8 @@
     if (d) url.searchParams.set("r", d.osm ? d.osm.id : d.id); else url.searchParams.delete("r");
     history.replaceState(history.state, "", url);
   }
-  // Vista della conversione: sulla mappa resta solo la relazione aperta, senza menu.
+  // Vista a parte, per la conversione e per la route_master: sulla mappa resta solo la
+  // relazione aperta, e la scheda va a sinistra al posto del menu.
   let focused = false;
   function focusOn(on) {
     focused = on;
@@ -446,7 +458,7 @@
     for (const id of ["lines", "lines-feed", "routes"]) map.setLayoutProperty(id, "visibility", on ? "none" : "visible");
   }
   // Lo spazio libero accanto alla scheda: a destra sul computer, in basso sul telefono.
-  const room = () => (innerWidth > 720 ? { top: 60, bottom: 60, left: 60, right: 480 } : { top: 90, bottom: innerHeight * 0.62, left: 40, right: 60 });
+  const room = () => (innerWidth > 720 ? { top: 60, bottom: 60, left: focused ? 480 : 60, right: focused ? 90 : 480 } : { top: 90, bottom: innerHeight * 0.62, left: 40, right: 60 });
   function showPlaces(at) {
     map.getSource("sel-issues").setData(fc(at.map((c) => ({ type: "Feature", properties: {}, geometry: { type: "Point", coordinates: c } }))));
     const b = at.reduce((x, c) => x.extend(c), new maplibregl.LngLatBounds(at[0], at[0]));
@@ -464,7 +476,7 @@
     document.querySelectorAll("#sheet-body [data-id]").forEach((b) => b.addEventListener("click", () => openRoute(b.dataset.id, lngLat)));
   }
 
-  async function openRoute(id, lngLat, known) {
+  async function openRoute(id, lngLat, known, move = !placed) {
     const popup = UI.openDetails(lngLat || map.getCenter(), () => select(null));
     let d = known;
     try {
@@ -476,7 +488,7 @@
     if (!popup.isOpen()) return;
     if (!lngLat) { // aperta da un collegamento
       popup.setPosition(d.point);
-      if (!placed) fit(d);
+      if (move) fit(d);
     }
     popup.setHTML(detailsHTML(d));
     select(d);
@@ -519,11 +531,12 @@
     return `<div class="popup">
       <h3>${title(d)}<span class="h-sub">${MODE_NAME[d.mode] || esc(d.mode)}${facts ? ` · ${facts}` : ""}</span></h3>
       <div class="badges"><span class="badge" style="background:${COLOR[d.match]}">${NAME[d.match]}</span>
-        ${d.osm ? `<span class="badge health" style="--c:${COLOR[d.health]}">${NAME[d.health]}</span>` : ""}</div>
+        ${d.osm ? `<span class="badge health" style="--c:${COLOR[d.health]}">${NAME[d.health]}</span>` : ""}
+        ${SCHEME_NAME[d.scheme] ? `<span class="badge health" style="--c:var(--line)">${SCHEME_NAME[d.scheme]}</span>` : ""}</div>
       <div>${DESC[d.match]}.</div>${partial}
       ${d.osm ? `<div class="editors"><button type="button" class="ed primary" id="josm">Apri In JOSM</button>
         <a class="ed" href="${esc(d.osm.url)}" target="_blank" rel="noopener">Relazione ${d.osm.id}</a>
-        ${(d.masters || []).map((m) => `<a class="ed" href="https://www.openstreetmap.org/relation/${m}" target="_blank" rel="noopener">Route Master</a>`).join("")}
+        ${(d.masters || []).map((m) => `<button type="button" class="ed" data-master="${m}">Route Master${d.masters.length > 1 ? ` ${m}` : ""}</button>`).join("")}
         ${convertible(d) ? '<button type="button" class="ed" data-convert>Converti In PTv2</button>' : ""}</div>` : ""}
       ${issues ? `<h4>Problemi</h4><ul class="issues">${issues}</ul>` : ""}
       ${d.stops.length ? `<details${d.match === "differs" || d.match === "feed_only" ? " open" : ""}><summary>Fermate: ${summary}</summary><ol class="stops">${d.stops.map((s, i) =>
@@ -542,32 +555,76 @@
   // ---------------------------------------------------------------- da PTv1 a PTv2 (convert.js)
   const has = (d, code) => d.issues.some((i) => i.code === code);
   const convertible = (d) => !!d.osm && has(d, "old_scheme") && ["ok", "info"].includes(d.health) && !has(d, "outside") && !has(d, "fixme");
-  const TRIP_COLOR = ["#2563eb", "#ea580c"];
+  const TRIP_COLOR = ["#2563eb", "#ea580c", "#16a34a", "#c026d3", "#0891b2", "#ca8a04", "#e11d48", "#7c3aed"];
 
-  function openConverter(d) {
+  let opener = ""; // il pulsante che ha aperto la vista a parte
+  function openFocus(d, subtitle, button) {
     const sheet = document.getElementById("sheet-body");
+    opener = button;
     focusOn(true);
     sheet.innerHTML = `<div class="popup"><button type="button" class="ed" data-back>← Torna Alla Relazione</button>
-      <h3>${title(d)}<span class="h-sub">Conversione In PTv2</span></h3><div id="ptv2"></div></div>`;
+      <h3>${title(d)}<span class="h-sub">${subtitle}</span></h3><div id="focus"></div></div>`;
     sheet.scrollTop = 0;
-    sheet.querySelector("[data-back]").addEventListener("click", closeConverter);
+    sheet.querySelector("[data-back]").addEventListener("click", closeFocus);
     sheet.querySelector("[data-back]").focus({ preventScroll: true });
-    convert(d, sheet.querySelector("#ptv2"));
+    return sheet.querySelector("#focus");
   }
-  function closeConverter() {
+  function closeFocus() {
     const d = shown, sheet = document.getElementById("sheet-body");
     sheet.innerHTML = detailsHTML(d);
     sheet.scrollTop = 0;
     select(d);
     wire(d);
-    sheet.querySelector("[data-convert]").focus({ preventScroll: true });
+    fit(d); // la scheda torna a destra
+    sheet.querySelector(opener)?.focus({ preventScroll: true });
   }
   // Esc torna alla relazione, invece di chiudere tutto (ui.js).
   addEventListener("keydown", (e) => {
     if (e.key !== "Escape" || !focused) return;
     e.stopPropagation();
-    closeConverter();
+    closeFocus();
   }, true);
+
+  // ---------------------------------------------------------------- route_master
+  async function openMaster(d, id) {
+    const box = openFocus(d, `Route Master ${id}`, `[data-master="${id}"]`);
+    const osm = `<a class="ed" href="https://www.openstreetmap.org/relation/${id}" target="_blank" rel="noopener">Relazione ${id}</a>`;
+    box.innerHTML = '<div class="muted" role="status">Caricamento…</div>';
+    let m;
+    try {
+      m = await UI.getJSON(`${API}/v1/masters/${id}`);
+    } catch (err) {
+      if (box.isConnected) box.innerHTML = `<div>${err.status === 404 ? "Questa route_master non è nei dati del sito." : esc(UI.errorText(err))}</div><div class="editors">${osm}</div>`;
+      return;
+    }
+    if (!box.isConnected) return; // intanto si può tornare indietro o chiudere
+    const t = m.tags, color = (n) => TRIP_COLOR[n % TRIP_COLOR.length];
+    const facts = [t.name, t.operator || t.network, plural(m.routes.length, "relazione", "relazioni")].filter(Boolean).map(esc).join(" · ");
+    box.innerHTML = `<div class="muted">${facts}</div>
+      <div class="editors"><button type="button" class="ed primary" data-josm>Apri In JOSM</button>${osm}</div>
+      <ul class="trips">${m.routes.map((r, n) => (r.known ? `<li style="--c:${color(n)}">
+        <b>${r.from && r.to ? `${esc(r.from)} → ${esc(r.to)}` : esc(r.name || `Relazione ${r.relation}`)}</b>
+        <small>${[r.ref, r.length && metres(r.length), SCHEME_NAME[r.scheme], NAME[r.health], r.id === d.id && "relazione di partenza"].filter(Boolean).map(esc).join(" · ")}</small>
+        ${r.geometry ? `<button type="button" class="more" data-only="${n}" aria-pressed="false">Solo Questa</button>` : ""}
+        <button type="button" class="more" data-open="${esc(r.id)}">Dettagli</button></li>`
+        : `<li style="--c:var(--line)"><a href="https://www.openstreetmap.org/relation/${r.relation}" target="_blank" rel="noopener">Relazione ${r.relation}</a><small>Non è nei dati del sito: fuori dall'Italia, o non è una linea</small></li>`)).join("")}</ul>`;
+    const drawn = m.routes.map((r, n) => ({ r, n })).filter(({ r }) => r.geometry);
+    const draw = (list) => {
+      map.getSource("sel-line").setData(fc(list.map(({ r, n }) => ({ type: "Feature", properties: { color: color(n), offset: list.length > 1 ? 3 : 0 }, geometry: r.geometry }))));
+      fitPoints(list.flatMap(({ r }) => r.geometry.coordinates.flat()));
+    };
+    map.getSource("sel-stops").setData(empty);
+    map.getSource("sel-issues").setData(empty);
+    draw(drawn);
+    const only = box.querySelectorAll("[data-only]");
+    only.forEach((b) => b.addEventListener("click", () => {
+      const on = b.getAttribute("aria-pressed") !== "true";
+      only.forEach((x) => x.setAttribute("aria-pressed", String(on && x === b)));
+      draw(on ? drawn.filter(({ n }) => n === Number(b.dataset.only)) : drawn);
+    }));
+    box.querySelectorAll("[data-open]").forEach((b) => b.addEventListener("click", () => openRoute(b.dataset.open, null, null, true)));
+    box.querySelector("[data-josm]").addEventListener("click", (e) => toJOSM(e.currentTarget, id));
+  }
 
   async function convert(d, box, loaded, termini) {
     const C = window.PTV2, wait = (text) => { box.innerHTML = `<div class="muted" role="status">${text}</div>`; };
@@ -634,18 +691,19 @@
 
   function wire(d) {
     const box = document.getElementById("sheet-body");
-    box.querySelector("[data-convert]")?.addEventListener("click", () => openConverter(d));
+    box.querySelector("[data-convert]")?.addEventListener("click", () => convert(d, openFocus(d, "Conversione In PTv2", "[data-convert]")));
+    box.querySelectorAll("[data-master]").forEach((b) => b.addEventListener("click", () => openMaster(d, Number(b.dataset.master))));
     box.querySelectorAll("[data-issue]").forEach((b) => b.addEventListener("click", () => showPlaces(d.issues[b.dataset.issue].at)));
     box.querySelectorAll("[data-stop]").forEach((li) => li.addEventListener("click", () => { const s = d.stops[li.dataset.stop]; showPlaces([s.at || s.fat]); }));
-    box.querySelector("#josm")?.addEventListener("click", async (e) => {
-      const b = e.currentTarget;
-      try {
-        await fetch(`http://127.0.0.1:8111/load_object?${new URLSearchParams({ objects: `r${d.osm.id}`, relation_members: "true" })}`, { mode: "no-cors" });
-        flash(b, "Inviata a JOSM");
-      } catch (err) {
-        flash(b, "JOSM non risponde");
-      }
-    });
+    box.querySelector("#josm")?.addEventListener("click", (e) => toJOSM(e.currentTarget, d.osm.id));
+  }
+  async function toJOSM(button, relation) {
+    try {
+      await fetch(`http://127.0.0.1:8111/load_object?${new URLSearchParams({ objects: `r${relation}`, relation_members: "true" })}`, { mode: "no-cors" });
+      flash(button, "Inviata a JOSM");
+    } catch (err) {
+      flash(button, "JOSM non risponde");
+    }
   }
 
   // ---------------------------------------------------------------- fonti
@@ -698,6 +756,7 @@
       for (const [t] of MATCH) set("m:" + t, s.matches?.[t]);
       for (const [t] of HEALTH) set("h:" + t, t === "none" ? s.matches?.feed_only : s.health?.[t]);
       for (const [t, list] of MODES) set("k:" + t, list.reduce((n, m) => n + (s.modes?.[m] || 0), 0));
+      if (s.schemes) for (const [t] of SCHEMES) set("s:" + t, s.schemes[t]);
       const chosen = issueEl.value;
       issueEl.length = 1;
       for (const [code, n] of Object.entries(s.issues || {}).sort((a, b) => b[1] - a[1]))

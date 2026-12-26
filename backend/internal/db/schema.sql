@@ -50,6 +50,14 @@ CREATE INDEX IF NOT EXISTS result_feed_idx ON result (feed);
 CREATE INDEX IF NOT EXISTS result_codes_idx ON result USING gin (codes);
 CREATE INDEX IF NOT EXISTS result_osm_idx ON result (osm_id);
 
+-- Version of the public transport scheme: v2 or v1 when the tag says so, v1 also when the
+-- ways have a role for each direction, otherwise unset; null for feed_only.
+ALTER TABLE result ADD COLUMN IF NOT EXISTS scheme text GENERATED ALWAYS AS (CASE
+    WHEN osm_id IS NULL THEN NULL
+    WHEN detail->'tags'->>'public_transport:version' = '2' THEN 'v2'
+    WHEN detail->'tags'->>'public_transport:version' = '1' OR 'old_scheme' = ANY (codes) THEN 'v1'
+    ELSE 'unset' END) STORED;
+
 -- History of the problems found, for the Atom feed: when each appeared and went away.
 CREATE TABLE IF NOT EXISTS finding (
     osm_id      bigint NOT NULL,
