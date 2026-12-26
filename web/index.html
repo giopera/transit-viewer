@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="it">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Trasporti · Linee e fermate su OpenStreetMap</title>
+  <meta name="description" content="Le relazioni del trasporto pubblico di OpenStreetMap, controllate e confrontate con gli orari pubblicati dagli operatori italiani.">
+  <script>/* Tema scelto su un sito di giope.re, altrimenti quello del sistema (vedi ui.js). */
+    document.documentElement.dataset.theme = (document.cookie.match(/(?:^|; )giope_theme=(light|dark)/) || [])[1]
+      || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");</script>
+  <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css">
+  <link rel="stylesheet" href="ui.css">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body data-site="transit">
+  <main id="map"></main>
+
+  <!-- ui.js aggiunge testata, elenco dei siti, ricerca, stato dei dati e dettagli. -->
+  <aside id="panel" class="panel">
+    <div id="panel-body" class="panel-body">
+      <section id="legend" aria-label="Legenda e filtri">
+        <label class="issue-filter">Problema
+          <select id="issue"><option value="">Tutte le relazioni</option></select></label>
+        <div id="legend-items"></div>
+      </section>
+      <div id="about">
+        <p>Le relazioni del trasporto pubblico di OpenStreetMap, controllate da sole (percorso, fermate, tag) e confrontate con gli orari pubblicati dagli operatori.
+          Ogni notte alle 3 si aggiorna qualche orario, a rotazione.</p>
+        <p>Non tutti gli orari sono affidabili allo stesso modo: per ogni fonte il sito sa quali dati valgono (posizioni, nomi, numeri, percorsi) e segnala solo le differenze su quelli.</p>
+        <details id="feeds"><summary>Fonti e affidabilità</summary><div id="feeds-body" class="muted">Caricamento…</div></details>
+        <p>Orari: <a href="https://proxy.busone.app/">BusOne</a> e gli operatori che ripubblica; <a href="https://www.cciss.it/nap/mmtis/public/it">CCISS, Punto di accesso nazionale</a>.
+          Mappa: © <a href="https://www.openstreetmap.org/copyright">contributori di OpenStreetMap</a> (ODbL).</p>
+        <p>Le licenze degli orari non permettono di copiarli in OpenStreetMap: usa il sito per capire dove controllare, poi verifica sul posto o su una fonte ammessa.</p>
+        <p><a id="atom" href="#">Nuovi problemi (Atom)</a> · <a id="docs" href="#">API</a> · <a href="https://github.com/giopera/transit-viewer">Codice sorgente</a></p>
+      </div>
+    </div>
+  </aside>
+
+  <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
+  <script src="ui.js"></script>
+  <script src="config.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

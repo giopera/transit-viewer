@@ -1,0 +1,477 @@
+{
+ "openapi": "3.1.0",
+ "info": {
+  "title": "Transit API",
+  "version": "0.1.0",
+  "description": "Public transport relations of OpenStreetMap (ODbL) checked by themselves and compared with the timetables published by the Italian operators, through BusOne and the CCISS National Access Point. Read-only: nothing here edits OpenStreetMap. The timetables cannot be copied into OpenStreetMap unless their licence allows it."
+ },
+ "paths": {
+  "/v1/routes": {
+   "get": {
+    "summary": "Relations in an area as points (GeoJSON), counted by cell when they are too many",
+    "parameters": [
+     {
+      "name": "bbox",
+      "in": "query",
+      "required": true,
+      "description": "minLon,minLat,maxLon,maxLat",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "match",
+      "in": "query",
+      "required": false,
+      "description": "comma-separated outcomes: same, differs, osm_only, feed_only, no_data",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "health",
+      "in": "query",
+      "required": false,
+      "description": "comma-separated levels: ok, info, warning, error, none",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "modes",
+      "in": "query",
+      "required": false,
+      "description": "comma-separated values of route=*: bus, tram, train, ...",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "issue",
+      "in": "query",
+      "required": false,
+      "description": "comma-separated codes of problems, for example gap,stops_missing",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "feed",
+      "in": "query",
+      "required": false,
+      "description": "id of a feed, from /v1/feeds",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "operator",
+      "in": "query",
+      "required": false,
+      "description": "part of the operator's name",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "ref",
+      "in": "query",
+      "required": false,
+      "description": "number of the line",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "limit",
+      "in": "query",
+      "required": false,
+      "description": "",
+      "schema": {
+       "type": "integer"
+      }
+     },
+     {
+      "name": "grid",
+      "in": "query",
+      "required": false,
+      "description": "cells across the bbox when counted",
+      "schema": {
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {}
+      }
+     }
+    }
+   }
+  },
+  "/v1/routes/{id}": {
+   "get": {
+    "summary": "One relation (r123) or one line missing on OSM (f:feed:line): problems, stops side by side, path",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK"
+     },
+     "404": {
+      "description": "Not found"
+     }
+    }
+   }
+  },
+  "/v1/lines": {
+   "get": {
+    "summary": "Paths in a small area (GeoJSON), cut at its borders",
+    "parameters": [
+     {
+      "name": "bbox",
+      "in": "query",
+      "required": true,
+      "description": "minLon,minLat,maxLon,maxLat",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "match",
+      "in": "query",
+      "required": false,
+      "description": "comma-separated outcomes: same, differs, osm_only, feed_only, no_data",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "health",
+      "in": "query",
+      "required": false,
+      "description": "comma-separated levels: ok, info, warning, error, none",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "modes",
+      "in": "query",
+      "required": false,
+      "description": "comma-separated values of route=*: bus, tram, train, ...",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "issue",
+      "in": "query",
+      "required": false,
+      "description": "comma-separated codes of problems, for example gap,stops_missing",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "feed",
+      "in": "query",
+      "required": false,
+      "description": "id of a feed, from /v1/feeds",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "operator",
+      "in": "query",
+      "required": false,
+      "description": "part of the operator's name",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "ref",
+      "in": "query",
+      "required": false,
+      "description": "number of the line",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "limit",
+      "in": "query",
+      "required": false,
+      "description": "",
+      "schema": {
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {}
+      }
+     }
+    }
+   }
+  },
+  "/v1/list": {
+   "get": {
+    "summary": "Work list, the most serious problems first",
+    "parameters": [
+     {
+      "name": "bbox",
+      "in": "query",
+      "required": false,
+      "description": "minLon,minLat,maxLon,maxLat",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "match",
+      "in": "query",
+      "required": false,
+      "description": "comma-separated outcomes: same, differs, osm_only, feed_only, no_data",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "health",
+      "in": "query",
+      "required": false,
+      "description": "comma-separated levels: ok, info, warning, error, none",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "modes",
+      "in": "query",
+      "required": false,
+      "description": "comma-separated values of route=*: bus, tram, train, ...",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "issue",
+      "in": "query",
+      "required": false,
+      "description": "comma-separated codes of problems, for example gap,stops_missing",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "feed",
+      "in": "query",
+      "required": false,
+      "description": "id of a feed, from /v1/feeds",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "operator",
+      "in": "query",
+      "required": false,
+      "description": "part of the operator's name",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "ref",
+      "in": "query",
+      "required": false,
+      "description": "number of the line",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "limit",
+      "in": "query",
+      "required": false,
+      "description": "",
+      "schema": {
+       "type": "integer"
+      }
+     },
+     {
+      "name": "offset",
+      "in": "query",
+      "required": false,
+      "description": "",
+      "schema": {
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {}
+      }
+     }
+    }
+   }
+  },
+  "/v1/feeds": {
+   "get": {
+    "summary": "The timetable feeds: trust flags, last update, agreement with OSM",
+    "parameters": [],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {}
+      }
+     }
+    }
+   }
+  },
+  "/v1/changes.atom": {
+   "get": {
+    "summary": "Atom feed of the problems that appeared recently, with the same filters",
+    "parameters": [
+     {
+      "name": "bbox",
+      "in": "query",
+      "required": false,
+      "description": "minLon,minLat,maxLon,maxLat",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "match",
+      "in": "query",
+      "required": false,
+      "description": "comma-separated outcomes: same, differs, osm_only, feed_only, no_data",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "health",
+      "in": "query",
+      "required": false,
+      "description": "comma-separated levels: ok, info, warning, error, none",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "modes",
+      "in": "query",
+      "required": false,
+      "description": "comma-separated values of route=*: bus, tram, train, ...",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "issue",
+      "in": "query",
+      "required": false,
+      "description": "comma-separated codes of problems, for example gap,stops_missing",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "feed",
+      "in": "query",
+      "required": false,
+      "description": "id of a feed, from /v1/feeds",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "operator",
+      "in": "query",
+      "required": false,
+      "description": "part of the operator's name",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "ref",
+      "in": "query",
+      "required": false,
+      "description": "number of the line",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "limit",
+      "in": "query",
+      "required": false,
+      "description": "",
+      "schema": {
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/atom+xml": {}
+      }
+     }
+    }
+   }
+  },
+  "/v1/stats": {
+   "get": {
+    "summary": "Totals",
+    "parameters": [],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {}
+      }
+     }
+    }
+   }
+  },
+  "/v1/status": {
+   "get": {
+    "summary": "Freshness of the data and errors",
+    "parameters": [],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {}
+      }
+     }
+    }
+   }
+  }
+ }
+}
