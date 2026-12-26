@@ -100,7 +100,7 @@ func Run(in Input) *Result {
 		r := in.OSM.Routes[i]
 		rep := check.Route(in.OSM, r)
 		w := &work{row: &Row{ID: fmt.Sprintf("r%d", r.ID), Relation: r, Report: rep, Mode: r.Mode(), Ref: r.Ref(),
-			Name: r.Tags["name"], Operator: cmp.Or(r.Tags["operator"], r.Tags["network"]), Issues: rep.Issues, Point: r.Point, Lines: rep.Path}, seq: rep.Sequence()}
+			Name: r.Tags["name"], Operator: cmp.Or(r.Tags["operator"], r.Tags["network"]), Issues: rep.Issues, Point: middle(rep, r.Point), Lines: rep.Path}, seq: rep.Sequence()}
 		w.cand = findBest(in.Sources, routeQuery(r, rep, w.seq), nil)
 		works[i] = w
 	})
@@ -150,6 +150,30 @@ func parallel(n int, f func(int)) {
 		}()
 	}
 	wg.Wait()
+}
+
+// middle is where the relation is shown as a point: on its path, halfway, or
+// else at one of its stops. The centre of its area can be far from both.
+func middle(rep *check.Report, centre geo.Point) geo.Point {
+	total := 0.0
+	for _, l := range rep.Path {
+		total += geo.Length(l)
+	}
+	left := total / 2
+	for _, l := range rep.Path {
+		for i := 1; i < len(l); i++ {
+			d := geo.Dist(l[i-1], l[i])
+			if d > 0 && d >= left {
+				t := left / d
+				return geo.Point{Lon: l[i-1].Lon + t*(l[i].Lon-l[i-1].Lon), Lat: l[i-1].Lat + t*(l[i].Lat-l[i-1].Lat)}
+			}
+			left -= d
+		}
+	}
+	if n := len(rep.Stops); n > 0 {
+		return rep.Stops[n/2].Point
+	}
+	return centre
 }
 
 func routeQuery(r *osm.Relation, rep *check.Report, seq []check.Stop) *query {

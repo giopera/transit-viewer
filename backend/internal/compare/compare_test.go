@@ -16,8 +16,8 @@ var names = []string{"Piazza Roma", "Via Milano", "Via Torino", "Via Napoli", "O
 
 // timetable has the line 7 with six stops, 400 metres apart, and the line 9 far from it.
 func timetable() *feeds.Data {
-	d := &feeds.Data{Lines: []feeds.Line{{IDs: []string{"r7"}, Ref: "7", Name: "Roma - Stazione", Mode: "bus", Operator: "Azienda"},
-		{IDs: []string{"r9"}, Ref: "9", Name: "Altra", Mode: "bus", Operator: "Azienda"}}}
+	d := &feeds.Data{Lines: []feeds.Line{{IDs: []string{"r7"}, Ref: "7", Name: "Roma - Stazione", Mode: "bus", Operator: "Tramvie Romane"},
+		{IDs: []string{"r9"}, Ref: "9", Name: "Altra", Mode: "bus", Operator: "Tramvie Romane"}}}
 	a, b := feeds.Pattern{Line: 0, Trips: 10, Share: 1}, feeds.Pattern{Line: 1, Trips: 10, Share: 1}
 	for i, n := range names {
 		d.Stops = append(d.Stops, feeds.Stop{ID: n, Name: n, Point: pt(i)})
@@ -39,7 +39,7 @@ func allTrue() feeds.Trust {
 
 // relation follows the line with the stops given.
 func relation(id int64, ref string, d *osm.Data, stops ...int) *osm.Relation {
-	r := &osm.Relation{ID: id, Point: pt(stops[0]), Tags: map[string]string{"type": "route", "route": "bus", "ref": ref, "operator": "Azienda", "name": "Bus " + ref}}
+	r := &osm.Relation{ID: id, Point: pt(stops[0]), Tags: map[string]string{"type": "route", "route": "bus", "ref": ref, "operator": "Tramvie Romane", "name": "Bus " + ref}}
 	for _, n := range stops {
 		r.Members = append(r.Members, osm.Member{Type: 'n', ID: int64(n + 1), Role: "platform"})
 	}
@@ -124,5 +124,35 @@ func TestWrongNumber(t *testing.T) {
 	r, _ := run(d, allTrue())
 	if !has(r, "ref_differs") || r.Match != Differs {
 		t.Errorf("%s %+v", r.Match, r.Issues)
+	}
+}
+
+func TestOtherCompany(t *testing.T) {
+	trust := allTrue()
+	trust.LineRefs = false // as in the feeds of the trains
+	for _, x := range []struct{ mode, operator, want string }{
+		{"train", "Tramvie Romane", Same},
+		{"train", "ÖBB-Personenverkehr AG", NoData},
+		{"train", "Rete Ferroviaria Italiana", Same},
+		{"bus", "Vecchia Società", Same},
+	} {
+		d, f := mapData(), timetable()
+		r := relation(1, "NJ 40235", d, 0, 1, 2, 3, 4, 5)
+		r.Tags["route"], r.Tags["operator"] = x.mode, x.operator
+		f.Lines[0].Mode = x.mode
+		row := Run(Input{OSM: d, Sources: []*Source{NewSource(&feeds.Feed{ID: "test", Name: "Ferrovie Romane", Trust: trust}, f)}}).Rows[0]
+		if row.Match != x.want {
+			t.Errorf("%s of %s: %s, want %s", x.mode, x.operator, row.Match, x.want)
+		}
+	}
+}
+
+func TestPoint(t *testing.T) {
+	d := mapData()
+	r := relation(1, "7", d, 0, 1, 2, 3, 4, 5)
+	r.Point = geo.Point{Lon: 13, Lat: 42.5} // centre of an area with a bend in it
+	row, _ := run(d, allTrue())
+	if x := geo.ToLine(row.Point, row.Lines[0]); x > 1 {
+		t.Errorf("the point is %.0f metres from the path", x)
 	}
 }
