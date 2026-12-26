@@ -1,4 +1,4 @@
-// Where the API lives. Override with ?api=http://localhost:8089 for local testing.
+// Where the API lives. Override with ?api=http://localhost:8090 for local testing.
 window.TRANSIT_VIEWER_CONFIG = {
   apiUrl: "https://api-transit.giope.re",
   // Mappa di base: MapTiler (schema OpenMapTiles), stile "openstreetmap".

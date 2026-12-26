@@ -7,7 +7,7 @@
 # keeps its own tables in the schema "transit" of the updater's PostGIS.
 #
 # Start with:  docker compose up -d
-# The API listens on 127.0.0.1:${API_PORT:-8089}; point your reverse proxy
+# The API listens on 127.0.0.1:${API_PORT:-8090}; point your reverse proxy
 # (api-transit.giope.re) at it.
 name: transit-viewer
 
@@ -42,7 +42,7 @@ services:
     <<: *app
     command: ["serve"]
     ports:
-      - "127.0.0.1:${API_PORT:-8089}:8000"
+      - "127.0.0.1:${API_PORT:-8090}:8000"
     healthcheck:
       test: ["CMD", "/usr/local/bin/transit", "healthcheck"]
       interval: 30s

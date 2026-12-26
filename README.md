@@ -117,7 +117,7 @@ Filters: `match`, `health`, `modes`, `issue`, `feed`, `operator`, `ref`, `bbox`.
 
 It needs a running [osm-updater](https://github.com/giopera/osm-updater) stack, **0.5.0 or later** (it tracks
 the members of the relations), on the same host. It uses its own schema (`transit`), feed (`transit_routes`)
-and port (8089). The comparison takes about half a minute and 1.2 GB of memory, at most once an hour.
+and port (8090). The comparison takes about half a minute and 1.2 GB of memory, at most once an hour.
 
 ```sh
 # 1. In the osm-updater directory: update it, then make a database login
@@ -131,7 +131,7 @@ docker compose up -d
 docker compose logs -f worker
 ```
 
-Then point `api-transit.giope.re` at `127.0.0.1:8089`. The new feed makes the updater read its Italy extract
+Then point `api-transit.giope.re` at `127.0.0.1:8090`. The new feed makes the updater read its Italy extract
 again: the other sites get no OSM changes until that ends (some minutes). Loading all the timetables takes
 one to two hours the first time; the site works in the meantime with what is there.
 
@@ -147,7 +147,7 @@ docker compose exec worker transit check 7382079    # what is wrong with a relat
 ## Web panel
 
 A static page in Italian (MapLibre GL, no build step). Test it with
-`python -m http.server -d web 5173` and `http://localhost:5173/?api=http://localhost:8089`.
+`python -m http.server -d web 5173` and `http://localhost:5173/?api=http://localhost:8090`.
 
 `web/ui.css` and `web/ui.js` are the same files in all the map sites; `data-site` on `<body>` selects
 the site. After a change, copy both files to the other repositories.
