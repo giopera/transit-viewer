@@ -97,6 +97,22 @@ first, then the number of the line and the operator. The outcomes are:
 On 26 December 2026: 11,694 relations, 7,757 of them matched (3,241 `same`, 4,516 `differs`), 404 `osm_only`,
 3,533 `no_data`, and 6,460 lines of the timetables not found on OSM.
 
+## Converter from PTv1 to PTv2
+
+An old-scheme relation (both directions in one) that is complete and has no errors or warnings gets a
+"Converti" button. `web/convert.js` runs in the browser: it downloads the current relation from the OSM API,
+uses only OSM data, and prepares an `.osc` file to review and upload with JOSM. The site never edits OSM.
+
+- One relation for each direction, with ordered ways and no `forward`/`backward` roles, plus the
+  `route_master` (the existing one, if there is one). The original relation keeps its id and history as the
+  first direction.
+- Stops go to the direction that passes with the stop on its right.
+- Where a direction cannot use the road of the other one (split roundabouts, one-way streets) for up to
+  600 m, the script looks for the legal way on the roads around it. The page lists what it moved.
+- Where the stretch is longer, or no legal way is found, the file has a gap and the page says where the right
+  path must be added by hand. It also warns about ways left out, ways to split and stops far from the path.
+- If the termini found are wrong, two menus let you pick them and redo the path.
+
 ## API
 
 Read-only JSON with ETag caching and gzip. `GET /docs` has the OpenAPI page.

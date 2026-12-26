@@ -178,9 +178,9 @@
         "circle-stroke-color": ["match", ["get", "health"], "error", COLOR.error, "warning", COLOR.warning, "#fff"] } });
     // Relazione scelta: percorso, fermate e punti con un problema.
     map.addLayer({ id: "sel-casing", type: "line", source: "sel-line", layout: { "line-join": "round", "line-cap": "round" },
-      paint: { "line-color": "#fff", "line-width": width(8, 10, 14), "line-opacity": 0.9 } });
+      paint: { "line-color": "#fff", "line-width": width(8, 10, 14), "line-opacity": 0.9, "line-offset": ["coalesce", ["get", "offset"], 0] } });
     map.addLayer({ id: "sel-line", type: "line", source: "sel-line", layout: { "line-join": "round", "line-cap": "round" },
-      paint: { "line-color": ["get", "color"], "line-width": width(4, 5.5, 8) } });
+      paint: { "line-color": ["get", "color"], "line-width": width(4, 5.5, 8), "line-offset": ["coalesce", ["get", "offset"], 0] } });
     map.addLayer({ id: "sel-issues", type: "circle", source: "sel-issues",
       paint: { "circle-radius": 11, "circle-color": "rgba(225,29,72,0.15)", "circle-stroke-width": 2.5, "circle-stroke-color": COLOR.error } });
     map.addLayer({ id: "sel-stops", type: "circle", source: "sel-stops",
@@ -513,6 +513,9 @@
         <a class="ed" href="${esc(d.osm.url)}" target="_blank" rel="noopener">Relazione ${d.osm.id}</a>
         ${(d.masters || []).map((m) => `<a class="ed" href="https://www.openstreetmap.org/relation/${m}" target="_blank" rel="noopener">Route Master</a>`).join("")}</div>` : ""}
       ${issues ? `<h4>Problemi</h4><ul class="issues">${issues}</ul>` : ""}
+      ${has(d, "old_scheme") ? `<h4>Conversione In PTv2</h4><div id="ptv2">${convertible(d)
+        ? '<div class="small-note muted">Prepara una relazione per direzione con i dati attuali di OSM. Niente viene caricato: ottieni un file .osc da controllare.</div><button type="button" class="more" data-convert>Converti</button>'
+        : '<div class="muted">Disponibile solo quando la relazione è completa e non ha errori o avvisi: sistema prima i problemi qui sopra.</div>'}</div>` : ""}
       ${d.stops.length ? `<details${d.match === "differs" || d.match === "feed_only" ? " open" : ""}><summary>Fermate: ${summary}</summary><ol class="stops">${d.stops.map((s, i) =>
         `<li class="${s.s}" data-stop="${i}" style="--c:${STOP_COLOR.find(([k]) => k === s.s)[1]}">${esc(s.n || s.fn || "Senza nome")}${s.r ? ` <span class="muted">${esc(s.r)}</span>` : ""}
           ${STOP_TEXT[s.s] && d.match !== "feed_only" ? `<small>${STOP_TEXT[s.s]}</small>` : ""}</li>`).join("")}</ol></details>` : ""}
@@ -526,8 +529,74 @@
   }
   const flagsHTML = (trust) => `<div class="flags">${FLAGS.map(([k, n]) => `<span class="${trust[k] ? "flag-yes" : "flag-no"}" title="${trust[k] ? "Affidabile" : "Non affidabile"}">${n}</span>`).join("")}</div>`;
 
+  // ---------------------------------------------------------------- da PTv1 a PTv2 (convert.js)
+  const has = (d, code) => d.issues.some((i) => i.code === code);
+  const convertible = (d) => !!d.osm && ["ok", "info"].includes(d.health) && !has(d, "outside") && !has(d, "fixme");
+  const TRIP_COLOR = ["#2563eb", "#ea580c"];
+
+  async function convert(d, box, loaded, termini) {
+    const C = window.PTV2, wait = (text) => { box.innerHTML = `<div class="muted" role="status">${text}</div>`; };
+    const here = () => shown === d && box.isConnected; // intanto si può aprire un'altra relazione
+    try {
+      wait("Scarico la relazione da OpenStreetMap…");
+      loaded ??= await C.load(d.osm.id);
+      if (!here()) return;
+      if (loaded.data.relation.version !== d.osm.version) {
+        box.innerHTML = '<div>La relazione è cambiata su OSM dopo l\'ultimo controllo. Riprova fra un\'ora, quando il sito l\'avrà controllata di nuovo.</div>';
+        return;
+      }
+      wait("Cerco il percorso delle due direzioni…");
+      const r = await C.convert(loaded.data, { masters: loaded.masters, fetchRoads: C.fetchRoads, termini });
+      if (here()) showConversion(d, box, loaded, r, termini);
+    } catch (err) {
+      if (!here()) return;
+      box.innerHTML = err instanceof C.Refusal ? `<div>Non si può convertire in automatico. ${esc(err.message)}</div>`
+        : `<div>OpenStreetMap non risponde.</div><button type="button" class="more" data-convert>Riprova</button>`;
+      box.querySelector("[data-convert]")?.addEventListener("click", () => convert(d, box, loaded, termini));
+    }
+  }
+
+  function showConversion(d, box, loaded, r, termini) {
+    const C = window.PTV2, two = r.trips.length === 2, incomplete = r.warnings.some((w) => ["gap", "unused", "one_way"].includes(w.code));
+    const names = two ? ["Andata", "Ritorno"] : [r.circular ? "Circolare" : "Direzione Unica"];
+    map.getSource("sel-line").setData(fc(r.trips.map((t, n) => ({ type: "Feature", properties: { color: TRIP_COLOR[n], offset: two ? 3 : 0 }, geometry: { type: "MultiLineString", coordinates: t.lines } }))));
+    map.getSource("sel-issues").setData(empty);
+    const places = (w) => w.places || (w.at ? [w.at] : null);
+    const done = [r.repaired.length && plural(r.repaired.length, "tratto spostato sulla strada giusta (rotatorie, sensi unici)", "tratti spostati sulla strada giusta (rotatorie, sensi unici)"),
+      r.corrected && plural(r.corrected, "ruolo contrario al senso unico corretto", "ruoli contrari al senso unico corretti")].filter(Boolean);
+    const options = (k) => r.stops.map((s, i) => `<option value="${i}"${termini?.[k] === i ? " selected" : ""}>${esc(C.stopName(s) || `Fermata ${s.m.ref}`)}</option>`).join("");
+    box.innerHTML = `${incomplete ? '<div class="ptv2-warn"><b>Risultato incompleto.</b> Il percorso non è tutto ricostruibile: prima di caricare il file inserisci in JOSM le strade giuste nei punti qui sotto.</div>' : ""}
+      <ul class="trips">${r.trips.map((t, n) => `<li style="--c:${TRIP_COLOR[n]}"><b>${names[n]}</b> ${esc(t.from || "?")} → ${esc(t.to || "?")}<small>${metres(Math.round(t.length))}, ${plural(t.stops.length, "fermata", "fermate")}</small></li>`).join("")}</ul>
+      ${done.length ? `<div class="small-note">Corretto: ${done.join("; ")}.${r.repaired.length ? ' <button type="button" class="more" data-fixed>Mostra</button>' : ""}</div>` : ""}
+      ${r.warnings.length ? `<ul class="issues">${r.warnings.map((w, i) => `<li style="--c:${COLOR[w.code === "gap" ? "error" : "warning"]}"><span class="lv"></span><span class="tx">${esc(w.text)}</span>
+        ${places(w) ? `<button type="button" data-warning="${i}">Mostra</button>` : ""}</li>`).join("")}</ul>` : ""}
+      ${r.stops.length > 1 ? `<details class="termini"${termini ? " open" : ""}><summary>Capolinea sbagliati?</summary><label>Partenza <select>${options(0)}</select></label><label>Arrivo <select>${options(1)}</select></label>
+        <button type="button" class="more" data-again>Rifai Il Percorso</button></details>` : ""}
+      <div class="editors"><button type="button" class="ed primary" data-osc>${incomplete ? "Scarica .osc Incompleto" : "Scarica .osc"}</button></div>
+      <ol class="small-note muted"><li>Apri il file .osc in JOSM e scarica i membri incompleti delle relazioni.</li><li>Controlla ${two ? "le due direzioni" : "la relazione"}: percorso, fermate e nomi.</li><li>Carica da JOSM, con un commento che spiega la conversione.</li></ol>`;
+    box.querySelectorAll("[data-warning]").forEach((b) => b.addEventListener("click", () => showPlaces(places(r.warnings[b.dataset.warning]))));
+    box.querySelector("[data-fixed]")?.addEventListener("click", () => showPlaces(r.repaired.map((x) => x.at)));
+    const picks = box.querySelectorAll(".termini select");
+    if (picks.length && !termini) { // si parte da quelli trovati
+      const at = (s) => String(Math.max(0, r.stops.indexOf(s)));
+      picks[0].value = at(r.trips[0].stops[0]); picks[1].value = at(r.trips[0].stops[r.trips[0].stops.length - 1]);
+    }
+    box.querySelector("[data-again]")?.addEventListener("click", () => {
+      const l = [...picks].map((p) => Number(p.value));
+      if (l[0] !== l[1]) convert(d, box, loaded, l);
+    });
+    box.querySelector("[data-osc]").addEventListener("click", () => {
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(new Blob([r.osc], { type: "application/xml" }));
+      a.download = `ptv2-r${d.osm.id}${incomplete ? "-incompleto" : ""}.osc`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+    });
+  }
+
   function wire(d) {
     const box = document.getElementById("sheet-body");
+    box.querySelector("[data-convert]")?.addEventListener("click", () => convert(d, box.querySelector("#ptv2")));
     box.querySelectorAll("[data-issue]").forEach((b) => b.addEventListener("click", () => showPlaces(d.issues[b.dataset.issue].at)));
     box.querySelectorAll("[data-stop]").forEach((li) => li.addEventListener("click", () => { const s = d.stops[li.dataset.stop]; showPlaces([s.at || s.fat]); }));
     box.querySelector("#josm")?.addEventListener("click", async (e) => {

@@ -17,3 +17,7 @@ jobs:
         working-directory: backend
       - run: go test -count=1 ./...
         working-directory: backend
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: node --test tests/convert.test.js
