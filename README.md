@@ -105,13 +105,15 @@ of the `route_master` on the map, each in its colour.
 
 ## Converter from PTv1 to PTv2
 
-An old-scheme relation (both directions in one) that is complete and has no errors or warnings gets a
+A PTv1 relation (version 1 in the tag, or `forward`/`backward` roles) that is complete and has no errors or warnings gets a
 "Converti In PTv2" button, which opens a view with only that relation on the map. `web/convert.js` runs in the browser: it downloads the current relation from the OSM API,
 uses only OSM data, and prepares an `.osc` file to review and upload with JOSM. The site never edits OSM.
 
 - One relation for each direction, with ordered ways and no `forward`/`backward` roles, plus the
   `route_master` (the existing one, if there is one). The original relation keeps its id and history as the
   first direction.
+- Without `forward`/`backward` roles the relation often is one direction already: it is kept as one, unless its
+  stops are on both sides of the road. A button switches between one and two directions.
 - Stops go to the direction that passes with the stop on its right.
 - Where a direction cannot use the road of the other one (split roundabouts, one-way streets) for up to
   600 m, the script looks for the legal way on the roads around it. The page lists what it moved.

@@ -114,3 +114,47 @@ test("i tag con caratteri speciali restano validi nel file", async () => {
   const r = await PTV2.convert(town([[10, [N(0), N(5)]]], [[10]], STOPS, { operator: 'A & "B" <C>' }));
   assert.ok(r.osc.includes('v="A &#38; &#34;B&#34; &#60;C&#62;"'));
 });
+
+// Senza ruoli forward e backward: PTv1 lo dice solo il tag.
+const THREE = [[10, [N(0), N(1)]], [11, [N(2), N(1)]], [12, [N(2), N(5)]]];
+const siblings = { id: 2, version: 3, tags: { type: "route_master" }, members: [{ type: "relation", ref: 1, role: "" }, { type: "relation", ref: 9, role: "" }] };
+
+test("senza ruoli e con le fermate di un lato: resta una direzione sola", async () => {
+  const r = await PTV2.convert(town(THREE, [[10], [11], [12]], STOPS.slice(0, 3), { from: "Ovest", to: "Est", "public_transport:version": "1" }), { masters: [siblings, siblings] });
+  assert.equal(r.roles, false);
+  assert.deepEqual(r.trips.map(ids), [[10, 11, 12]]);
+  assert.deepEqual(r.trips.map(stops), [[9001, 9002, 9003]]);
+  assert.deepEqual(codes(r), []);
+  assert.ok(!/<create>|id="2"/.test(r.osc)); // la route_master non cambia
+  assert.match(r.osc, /k="public_transport:version" v="2"/);
+});
+
+test("senza ruoli si possono chiedere tutte e due le direzioni", async () => {
+  const data = town(THREE, [[10], [11], [12]], STOPS.slice(0, 3), { from: "Ovest", to: "Est" });
+  const r = await PTV2.convert(data, { single: false });
+  assert.deepEqual(r.trips.map(ids), [[10, 11, 12], [12, 11, 10]]);
+});
+
+test("senza ruoli, andata e ritorno sulla stessa strada: conta l'ordine dei membri", async () => {
+  const r = await PTV2.convert(town([[10, [N(0), N(2)]], [11, [N(2), N(2, 3)]], [12, [N(2), N(5)]]], [[10], [11], [11], [12]], STOPS.slice(0, 3)));
+  assert.deepEqual(r.trips.map(ids), [[10, 11, 11, 12]]);
+});
+
+test("senza ruoli, una strada sola: il verso lo danno le fermate", async () => {
+  const r = await PTV2.convert(town([[10, [N(5), N(0)]]], [[10]], STOPS.slice(0, 3)));
+  assert.deepEqual(r.trips.map(stops), [[9001, 9002, 9003]]);
+});
+
+test("senza ruoli, un anello con le fermate ai due lati resta un percorso solo", async () => {
+  const roads = [[10, [N(0), N(5)]], [11, [N(5), N(5, 1)]], [12, [N(5, 1), N(0, 1)]], [13, [N(0, 1), N(0)]]];
+  const r = await PTV2.convert(town(roads, [[10], [11], [12], [13]], STOPS));
+  assert.deepEqual(r.trips.map(ids), [[10, 11, 12, 13]]);
+  assert.equal(r.circular, true);
+});
+
+test("senza ruoli l'andata è nell'ordine dei membri, anche con nomi ambigui", async () => {
+  const list = [[9001, 0.2, -1, "Via Est"], [9002, 2.5, -1, "Centro"], [9003, 4.8, -1, "Via Ovest"]];
+  const r = await PTV2.convert(town(THREE, [[10], [11], [12]], list, { from: "Ovest", to: "Est" }), { single: false });
+  assert.deepEqual(ids(r.trips[0]), [10, 11, 12]);
+  assert.deepEqual([r.trips[0].from, r.trips[0].to], ["Ovest", "Est"]);
+});
