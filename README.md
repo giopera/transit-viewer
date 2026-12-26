@@ -100,7 +100,7 @@ On 26 December 2026: 11,694 relations, 7,757 of them matched (3,241 `same`, 4,51
 ## Converter from PTv1 to PTv2
 
 An old-scheme relation (both directions in one) that is complete and has no errors or warnings gets a
-"Converti" button. `web/convert.js` runs in the browser: it downloads the current relation from the OSM API,
+"Converti In PTv2" button, which opens a view with only that relation on the map. `web/convert.js` runs in the browser: it downloads the current relation from the OSM API,
 uses only OSM data, and prepares an `.osc` file to review and upload with JOSM. The site never edits OSM.
 
 - One relation for each direction, with ordered ways and no `forward`/`backward` roles, plus the

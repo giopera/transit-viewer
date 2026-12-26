@@ -198,7 +198,7 @@
       const stop = map.queryRenderedFeatures(box, { layers: ["sel-stops"] })[0];
       if (stop && shown) { // una fermata della relazione aperta: resta aperta
         const s = JSON.parse(stop.properties.row);
-        openRoute(shown.id, e.lngLat, shown);
+        if (!focused) openRoute(shown.id, e.lngLat, shown);
         new maplibregl.Popup({ offset: 10 }).setLngLat(stop.geometry.coordinates).setHTML(stopHTML(s)).addTo(map);
         return;
       }
@@ -425,6 +425,7 @@
   let shown = null; // relazione aperta
   function select(d) {
     shown = d;
+    focusOn(false);
     const f = (geometry, properties) => ({ type: "Feature", geometry, properties });
     map.getSource("sel-line").setData(d?.geometry ? f(d.geometry, { color: COLOR[d.match] }) : empty);
     map.getSource("sel-stops").setData(fc((d?.stops || []).map((s) => f({ type: "Point", coordinates: s.at || s.fat }, { s: s.s, row: JSON.stringify(s) }))));
@@ -435,6 +436,14 @@
     const url = new URL(location.href);
     if (d) url.searchParams.set("r", d.osm ? d.osm.id : d.id); else url.searchParams.delete("r");
     history.replaceState(history.state, "", url);
+  }
+  // Vista della conversione: sulla mappa resta solo la relazione aperta, senza menu.
+  let focused = false;
+  function focusOn(on) {
+    focused = on;
+    document.body.classList.toggle("focused", on);
+    if (on) hoverPopup?.remove();
+    for (const id of ["lines", "lines-feed", "routes"]) map.setLayoutProperty(id, "visibility", on ? "none" : "visible");
   }
   // Lo spazio libero accanto alla scheda: a destra sul computer, in basso sul telefono.
   const room = () => (innerWidth > 720 ? { top: 60, bottom: 60, left: 60, right: 480 } : { top: 90, bottom: innerHeight * 0.62, left: 40, right: 60 });
@@ -476,6 +485,9 @@
   function fit(d) {
     const pts = d.stops.map((s) => s.at || s.fat);
     if (d.geometry) d.geometry.coordinates.forEach((l) => pts.push(...l));
+    fitPoints(pts);
+  }
+  function fitPoints(pts) {
     if (!pts.length) return;
     const b = pts.reduce((x, c) => x.extend(c), new maplibregl.LngLatBounds(pts[0], pts[0]));
     map.fitBounds(b, { maxZoom: 15, duration: 600, padding: room() });
@@ -498,7 +510,7 @@
       : [plural(count.ok, "in comune", "in comune"), count.missing && plural(count.missing, "mancante", "mancanti"), count.extra && `${NUM.format(count.extra)} in più`].filter(Boolean).join(", ");
     const issues = d.issues.map((i, n) => {
       const [name, text] = ISSUES[i.code] || [i.code, () => ""];
-      return `<li style="--c:${COLOR[i.level]}"><span class="lv" title="${NAME[i.level]}"></span><span class="tx">${name}<small>${esc(text(i))}</small></span>
+      return `<li style="--c:${COLOR[i.level]}"><span class="lv" title="${NAME[i.level]}"></span><span class="tx">${name}<small>${esc(text(i))}${i.code === "old_scheme" && !convertible(d) ? " Il sito può convertirla quando è completa e senza errori o avvisi." : ""}</small></span>
         ${i.at ? `<button type="button" data-issue="${n}">Mostra</button>` : ""}</li>`;
     }).join("");
     const facts = [t.from && t.to && `${t.from} → ${t.to}`, d.operator, d.length && `${metres(d.length)} di percorso`].filter(Boolean).map(esc).join(" · ");
@@ -511,11 +523,9 @@
       <div>${DESC[d.match]}.</div>${partial}
       ${d.osm ? `<div class="editors"><button type="button" class="ed primary" id="josm">Apri In JOSM</button>
         <a class="ed" href="${esc(d.osm.url)}" target="_blank" rel="noopener">Relazione ${d.osm.id}</a>
-        ${(d.masters || []).map((m) => `<a class="ed" href="https://www.openstreetmap.org/relation/${m}" target="_blank" rel="noopener">Route Master</a>`).join("")}</div>` : ""}
+        ${(d.masters || []).map((m) => `<a class="ed" href="https://www.openstreetmap.org/relation/${m}" target="_blank" rel="noopener">Route Master</a>`).join("")}
+        ${convertible(d) ? '<button type="button" class="ed" data-convert>Converti In PTv2</button>' : ""}</div>` : ""}
       ${issues ? `<h4>Problemi</h4><ul class="issues">${issues}</ul>` : ""}
-      ${has(d, "old_scheme") ? `<h4>Conversione In PTv2</h4><div id="ptv2">${convertible(d)
-        ? '<div class="small-note muted">Prepara una relazione per direzione con i dati attuali di OSM. Niente viene caricato: ottieni un file .osc da controllare.</div><button type="button" class="more" data-convert>Converti</button>'
-        : '<div class="muted">Disponibile solo quando la relazione è completa e non ha errori o avvisi: sistema prima i problemi qui sopra.</div>'}</div>` : ""}
       ${d.stops.length ? `<details${d.match === "differs" || d.match === "feed_only" ? " open" : ""}><summary>Fermate: ${summary}</summary><ol class="stops">${d.stops.map((s, i) =>
         `<li class="${s.s}" data-stop="${i}" style="--c:${STOP_COLOR.find(([k]) => k === s.s)[1]}">${esc(s.n || s.fn || "Senza nome")}${s.r ? ` <span class="muted">${esc(s.r)}</span>` : ""}
           ${STOP_TEXT[s.s] && d.match !== "feed_only" ? `<small>${STOP_TEXT[s.s]}</small>` : ""}</li>`).join("")}</ol></details>` : ""}
@@ -531,12 +541,37 @@
 
   // ---------------------------------------------------------------- da PTv1 a PTv2 (convert.js)
   const has = (d, code) => d.issues.some((i) => i.code === code);
-  const convertible = (d) => !!d.osm && ["ok", "info"].includes(d.health) && !has(d, "outside") && !has(d, "fixme");
+  const convertible = (d) => !!d.osm && has(d, "old_scheme") && ["ok", "info"].includes(d.health) && !has(d, "outside") && !has(d, "fixme");
   const TRIP_COLOR = ["#2563eb", "#ea580c"];
+
+  function openConverter(d) {
+    const sheet = document.getElementById("sheet-body");
+    focusOn(true);
+    sheet.innerHTML = `<div class="popup"><button type="button" class="ed" data-back>← Torna Alla Relazione</button>
+      <h3>${title(d)}<span class="h-sub">Conversione In PTv2</span></h3><div id="ptv2"></div></div>`;
+    sheet.scrollTop = 0;
+    sheet.querySelector("[data-back]").addEventListener("click", closeConverter);
+    sheet.querySelector("[data-back]").focus({ preventScroll: true });
+    convert(d, sheet.querySelector("#ptv2"));
+  }
+  function closeConverter() {
+    const d = shown, sheet = document.getElementById("sheet-body");
+    sheet.innerHTML = detailsHTML(d);
+    sheet.scrollTop = 0;
+    select(d);
+    wire(d);
+    sheet.querySelector("[data-convert]").focus({ preventScroll: true });
+  }
+  // Esc torna alla relazione, invece di chiudere tutto (ui.js).
+  addEventListener("keydown", (e) => {
+    if (e.key !== "Escape" || !focused) return;
+    e.stopPropagation();
+    closeConverter();
+  }, true);
 
   async function convert(d, box, loaded, termini) {
     const C = window.PTV2, wait = (text) => { box.innerHTML = `<div class="muted" role="status">${text}</div>`; };
-    const here = () => shown === d && box.isConnected; // intanto si può aprire un'altra relazione
+    const here = () => box.isConnected; // intanto si può tornare indietro o chiudere
     try {
       wait("Scarico la relazione da OpenStreetMap…");
       loaded ??= await C.load(d.osm.id);
@@ -556,24 +591,27 @@
     }
   }
 
+  // Una fermata può avere la banchina, il punto sulla strada o tutti e due.
+  const stopCount = (list) => { const n = list.filter((s) => s.platform).length; return Math.max(n, list.length - n); };
   function showConversion(d, box, loaded, r, termini) {
     const C = window.PTV2, two = r.trips.length === 2, incomplete = r.warnings.some((w) => ["gap", "unused", "one_way"].includes(w.code));
     const names = two ? ["Andata", "Ritorno"] : [r.circular ? "Circolare" : "Direzione Unica"];
     map.getSource("sel-line").setData(fc(r.trips.map((t, n) => ({ type: "Feature", properties: { color: TRIP_COLOR[n], offset: two ? 3 : 0 }, geometry: { type: "MultiLineString", coordinates: t.lines } }))));
     map.getSource("sel-issues").setData(empty);
+    if (!termini) fitPoints(r.trips.flatMap((t) => t.lines.flat()));
     const places = (w) => w.places || (w.at ? [w.at] : null);
     const done = [r.repaired.length && plural(r.repaired.length, "tratto spostato sulla strada giusta (rotatorie, sensi unici)", "tratti spostati sulla strada giusta (rotatorie, sensi unici)"),
       r.corrected && plural(r.corrected, "ruolo contrario al senso unico corretto", "ruoli contrari al senso unico corretti")].filter(Boolean);
     const options = (k) => r.stops.map((s, i) => `<option value="${i}"${termini?.[k] === i ? " selected" : ""}>${esc(C.stopName(s) || `Fermata ${s.m.ref}`)}</option>`).join("");
     box.innerHTML = `${incomplete ? '<div class="ptv2-warn"><b>Risultato incompleto.</b> Il percorso non è tutto ricostruibile: prima di caricare il file inserisci in JOSM le strade giuste nei punti qui sotto.</div>' : ""}
-      <ul class="trips">${r.trips.map((t, n) => `<li style="--c:${TRIP_COLOR[n]}"><b>${names[n]}</b> ${esc(t.from || "?")} → ${esc(t.to || "?")}<small>${metres(Math.round(t.length))}, ${plural(t.stops.length, "fermata", "fermate")}</small></li>`).join("")}</ul>
+      <ul class="trips">${r.trips.map((t, n) => `<li style="--c:${TRIP_COLOR[n]}"><b>${names[n]}</b> ${esc(t.from || "?")} → ${esc(t.to || "?")}<small>${metres(Math.round(t.length))}, ${plural(stopCount(t.stops), "fermata", "fermate")}</small></li>`).join("")}</ul>
+      <div class="editors"><button type="button" class="ed primary" data-osc>${incomplete ? "Scarica .osc Incompleto" : "Scarica .osc"}</button></div>
       ${done.length ? `<div class="small-note">Corretto: ${done.join("; ")}.${r.repaired.length ? ' <button type="button" class="more" data-fixed>Mostra</button>' : ""}</div>` : ""}
       ${r.warnings.length ? `<ul class="issues">${r.warnings.map((w, i) => `<li style="--c:${COLOR[w.code === "gap" ? "error" : "warning"]}"><span class="lv"></span><span class="tx">${esc(w.text)}</span>
         ${places(w) ? `<button type="button" data-warning="${i}">Mostra</button>` : ""}</li>`).join("")}</ul>` : ""}
       ${r.stops.length > 1 ? `<details class="termini"${termini ? " open" : ""}><summary>Capolinea sbagliati?</summary><label>Partenza <select>${options(0)}</select></label><label>Arrivo <select>${options(1)}</select></label>
         <button type="button" class="more" data-again>Rifai Il Percorso</button></details>` : ""}
-      <div class="editors"><button type="button" class="ed primary" data-osc>${incomplete ? "Scarica .osc Incompleto" : "Scarica .osc"}</button></div>
-      <ol class="small-note muted"><li>Apri il file .osc in JOSM e scarica i membri incompleti delle relazioni.</li><li>Controlla ${two ? "le due direzioni" : "la relazione"}: percorso, fermate e nomi.</li><li>Carica da JOSM, con un commento che spiega la conversione.</li></ol>`;
+      <details><summary>Come caricarlo su OSM</summary><ol class="small-note muted"><li>Apri il file .osc in JOSM e scarica i membri incompleti delle relazioni.</li><li>Controlla ${two ? "le due direzioni" : "la relazione"}: percorso, fermate e nomi.</li><li>Carica da JOSM, con un commento che spiega la conversione.</li></ol></details>`;
     box.querySelectorAll("[data-warning]").forEach((b) => b.addEventListener("click", () => showPlaces(places(r.warnings[b.dataset.warning]))));
     box.querySelector("[data-fixed]")?.addEventListener("click", () => showPlaces(r.repaired.map((x) => x.at)));
     const picks = box.querySelectorAll(".termini select");
@@ -596,7 +634,7 @@
 
   function wire(d) {
     const box = document.getElementById("sheet-body");
-    box.querySelector("[data-convert]")?.addEventListener("click", () => convert(d, box.querySelector("#ptv2")));
+    box.querySelector("[data-convert]")?.addEventListener("click", () => openConverter(d));
     box.querySelectorAll("[data-issue]").forEach((b) => b.addEventListener("click", () => showPlaces(d.issues[b.dataset.issue].at)));
     box.querySelectorAll("[data-stop]").forEach((li) => li.addEventListener("click", () => { const s = d.stops[li.dataset.stop]; showPlaces([s.at || s.fat]); }));
     box.querySelector("#josm")?.addEventListener("click", async (e) => {
