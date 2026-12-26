@@ -1,0 +1,6 @@
+.env
+/data/
+/backend/data/
+/backend/transit
+*.osm.pbf
+node_modules/

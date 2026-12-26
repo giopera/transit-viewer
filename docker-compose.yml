@@ -1,0 +1,57 @@
+# Trasporti (transit-viewer): OSM public transport relations, checked and compared
+# with the operators' timetables, and the public API.
+#
+# OpenStreetMap data and the database live in the OSM updater stack
+# (github.com/giopera/osm-updater, 0.5.0 or later): start that one first. This
+# stack joins its Docker network "osm", registers its feed with the updater and
+# keeps its own tables in the schema "transit" of the updater's PostGIS.
+#
+# Start with:  docker compose up -d
+# The API listens on 127.0.0.1:${API_PORT:-8089}; point your reverse proxy
+# (api-transit.giope.re) at it.
+name: transit-viewer
+
+x-app: &app
+  image: ${IMAGE:-ghcr.io/giopera/transit-viewer:latest}
+  build: ./backend
+  restart: unless-stopped
+  env_file:
+    - path: .env
+      required: false
+  environment: &env
+    # Login made with: docker compose exec updater osm-updater add-client transit  (in the osm-updater stack)
+    DATABASE_URL: ${TRANSIT_DATABASE_URL:?set TRANSIT_DATABASE_URL in .env}
+    UPDATER_URL: ${UPDATER_URL:-http://osm-updater:8000}
+  volumes:
+    - appdata:/data
+  networks: [osm]
+  logging:
+    driver: json-file
+    options: { max-size: "10m", max-file: "5" }
+
+services:
+  worker:
+    <<: *app
+    command: ["worker"]
+    environment:
+      <<: *env
+      GOMEMLIMIT: ${WORKER_MEMORY:-1200MiB} # a target, not a cap: the comparison needs about 1.2 GB for half a minute
+    stop_grace_period: 30s
+
+  api:
+    <<: *app
+    command: ["serve"]
+    ports:
+      - "127.0.0.1:${API_PORT:-8089}:8000"
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/transit", "healthcheck"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+networks:
+  osm:
+    external: true
+
+volumes:
+  appdata:

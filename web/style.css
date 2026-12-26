@@ -1,0 +1,49 @@
+/* Stili del solo sito; quelli comuni sono in ui.css. */
+
+/* ---------- legenda */
+.lg-item .swatch.ring { border: 3px solid; }
+.lg-item .swatch.kind { border-radius: 4px; background: var(--accent); }
+.pie-details .sw.ring { border: 2px solid; }
+.issue-filter { display: block; margin: 4px 8px 8px; color: var(--muted); font-size: 12.5px; font-weight: 600; }
+.issue-filter select { display: block; width: 100%; margin-top: 4px; padding: 7px 8px; border: 1px solid var(--line); border-radius: 10px; background: var(--field); color: var(--fg); font: inherit; font-size: 13.5px; font-weight: 400; }
+
+/* ---------- dettagli */
+.popup .h-sub { display: block; color: var(--muted); font-size: 13px; font-weight: 400; }
+.popup h4 { margin: 16px 0 4px; font-size: 14px; }
+.popup .badge.health { color: var(--fg); background: none; box-shadow: inset 0 0 0 2px var(--c); }
+.popup .small-note { margin-top: 10px; font-size: 12.5px; }
+.ref { display: inline-block; min-width: 26px; margin-right: 7px; padding: 0 7px; border-radius: 6px; background: var(--c, var(--accent)); color: #fff; text-align: center; font-weight: 700; }
+
+.issues { margin: 0; padding: 0; list-style: none; }
+.issues li { display: flex; gap: 9px; padding: 7px 0; border-bottom: 1px solid var(--line); font-size: 13.5px; }
+.issues .lv { flex: none; width: 10px; height: 10px; margin-top: 5px; border-radius: 50%; background: var(--c); }
+.issues .tx { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.issues small { display: block; color: var(--muted); font-size: 12.5px; }
+.issues button, .more { align-self: center; flex: none; padding: 4px 10px; border: 1px solid var(--line); border-radius: 9px; background: var(--raised); color: var(--fg); font: inherit; font-size: 12.5px; cursor: pointer; }
+.issues button:hover, .more:hover { background: var(--hover); }
+
+.stops { margin: 6px 0 0; padding: 0; list-style: none; font-size: 13px; }
+.stops li { position: relative; padding: 4px 0 4px 22px; overflow-wrap: anywhere; cursor: pointer; }
+.stops li::before { content: ""; position: absolute; left: 5px; top: 9px; width: 9px; height: 9px; border-radius: 50%; background: var(--c); z-index: 1; }
+.stops li::after { content: ""; position: absolute; left: 9px; top: 0; bottom: 0; width: 1px; background: var(--line); }
+.stops li:hover { background: var(--hover); }
+.stops li.missing::before { background: var(--surface); box-shadow: inset 0 0 0 2.5px var(--c); }
+.stops small { display: block; color: var(--muted); font-size: 12px; }
+
+.choices { margin: 8px 0 0; padding: 0; list-style: none; }
+.choices button { display: flex; align-items: center; gap: 4px; width: 100%; padding: 7px 4px; border: 0; border-bottom: 1px solid var(--line); background: none; color: var(--fg); font: inherit; font-size: 13.5px; text-align: left; cursor: pointer; }
+.choices button:hover { background: var(--hover); }
+
+/* ---------- fonti */
+.flags { display: flex; flex-wrap: wrap; gap: 4px; margin: 5px 0 0; }
+.flag-yes, .flag-no { padding: 1px 7px; border-radius: 8px; font-size: 11.5px; background: #dcfce7; color: #166534; }
+.flag-no { background: var(--raised); color: var(--muted); text-decoration: line-through; }
+#feeds { margin: 10px 0; }
+#feeds summary { cursor: pointer; font-weight: 600; }
+#feeds-body { max-height: 420px; margin-top: 6px; overflow: auto; font-size: 12.5px; }
+#feeds-body details { padding: 6px 0; border-bottom: 1px solid var(--line); color: var(--fg); }
+#feeds-body details summary { font-weight: 500; }
+#feeds-body details p { margin: 5px 0 0; color: var(--muted); }
+
+/* ---------- tema scuro */
+[data-theme="dark"] .flag-yes { background: #143a24; color: #86efac; }

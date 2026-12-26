@@ -1,0 +1,604 @@
+/* Trasporti: le relazioni del trasporto pubblico di OpenStreetMap, controllate e confrontate
+   con gli orari degli operatori. Plain JS + MapLibre, nessun passaggio di build. */
+(function () {
+  "use strict";
+
+  const { esc, HOVER, flash } = UI; // interfaccia comune (ui.js)
+
+  const cfg = window.TRANSIT_VIEWER_CONFIG;
+  const params = new URLSearchParams(location.search);
+  const placed = /\d/.test(location.hash); // il collegamento dice già dove guardare
+  const API = (params.get("api") || cfg.apiUrl).replace(/\/$/, "");
+
+  // Ogni relazione ha tre categorie indipendenti:
+  //  - mezzo;
+  //  - confronto con l'orario dell'operatore (colore del punto e della linea);
+  //  - controllo della sola relazione OSM (anello attorno al punto).
+  // [chiave, colore, etichetta, descrizione]
+  const MATCH = [
+    ["same", "#16a34a", "Corrisponde", "La linea è nell'orario dell'operatore, senza differenze importanti"],
+    ["differs", "#ea580c", "Diversa", "La linea è nell'orario, ma le fermate, il numero o il percorso non coincidono"],
+    ["osm_only", "#7c3aed", "Solo OSM", "L'operatore pubblica tutte le sue linee e questa non c'è: forse è stata soppressa"],
+    ["feed_only", "#2563eb", "Solo Orario", "Linea dell'orario che non ha una relazione su OSM. Il tratto unisce le fermate"],
+    ["no_data", "#94a3b8", "Senza Confronto", "Nessun orario disponibile per questa linea: valgono solo i controlli su OSM"],
+  ];
+  const HEALTH = [
+    ["ok", "#4ade80", "Nessun Problema", "Percorso continuo, fermate e tag a posto"],
+    ["info", "#38bdf8", "Da Migliorare", "Dettagli: tag facoltativi mancanti, ruoli, vecchio schema"],
+    ["warning", "#f59e0b", "Da Controllare", "Qualcosa non torna: senso unico, fermate in disordine, differenze con l'orario"],
+    ["error", "#e11d48", "Rotta", "Percorso interrotto o relazione vuota"],
+    ["none", "#cbd5e1", "Non Su OSM", "Linea che esiste solo nell'orario"],
+  ];
+  // Mezzi: più valori di route=* sotto la stessa voce.
+  const MODES = [
+    ["bus", ["bus", "trolleybus", "share_taxi"], "Autobus", "Autobus, filobus e taxi collettivi"],
+    ["tram", ["tram"], "Tram", "Tranvie urbane ed extraurbane"],
+    ["metro", ["subway", "light_rail", "monorail"], "Metropolitana", "Metropolitane, metro leggere e monorotaie"],
+    ["train", ["train"], "Treno", "Servizi ferroviari"],
+    ["ferry", ["ferry"], "Traghetto", "Traghetti, vaporetti e battelli"],
+    ["funicular", ["funicular"], "Funicolare", "Funicolari e ascensori inclinati"],
+  ];
+  const MODE_OF = Object.fromEntries(MODES.flatMap(([k, list]) => list.map((m) => [m, k])));
+  const MODE_NAME = { bus: "Autobus", trolleybus: "Filobus", share_taxi: "Taxi Collettivo", tram: "Tram", subway: "Metropolitana", light_rail: "Metro Leggera",
+    monorail: "Monorotaia", train: "Treno", ferry: "Traghetto", funicular: "Funicolare" };
+
+  // Problemi: [titolo, spiegazione]. I valori tra parentesi quadre vengono dall'API.
+  const ISSUES = {
+    empty: ["Relazione vuota", () => "Non ha membri."],
+    gap: ["Percorso interrotto", (i) => `${plural(i.n, "interruzione", "interruzioni")}, la più lunga di ${metres(i.other)}.`],
+    unsorted: ["Way non in ordine", (i) => `Le strade si toccano, ma nell'elenco sono in disordine in ${plural(i.n, "punto", "punti")}.`],
+    unsplit: ["Way da dividere", (i) => `Il percorso lascia ${plural(i.n, "way", "way")} a metà: va divisa nel punto in cui gira.`],
+    spur: ["Tratto percorso due volte", (i) => `Il mezzo torna indietro su ${plural(i.n, "way che la relazione elenca", "way che la relazione elenca")} una volta sola.`],
+    no_ways: ["Nessuna strada", () => "Ci sono le fermate ma non il percorso."],
+    no_stops: ["Nessuna fermata", () => "C'è il percorso ma non le fermate."],
+    stop_far: ["Fermate lontane dal percorso", (i) => `${plural(i.n, "fermata è", "fermate sono")} troppo lontane dalle strade della relazione.`],
+    stop_order: ["Fermate in disordine", (i) => `${plural(i.n, "fermata non segue", "fermate non seguono")} l'ordine del percorso.`],
+    path_reversed: ["Percorso al contrario", () => "Le strade sono elencate dall'arrivo alla partenza, le fermate dalla partenza all'arrivo."],
+    oneway: ["Senso unico al contrario", (i) => `${plural(i.n, "way percorsa", "way percorse")} contromano, senza corsie o deroghe per i bus.`],
+    access: ["Strada vietata", (i) => `${plural(i.n, "way ha", "way hanno")} un divieto di accesso senza eccezione per i bus.`],
+    wrong_way: ["Way non adatta", (i) => `${plural(i.n, "way non è", "way non sono")} una strada o un binario per questo mezzo.`],
+    closed_way: ["Way in costruzione o dismessa", (i) => `${plural(i.n, "way non è percorribile", "way non sono percorribili")}.`],
+    not_a_stop: ["Membro che non è una fermata", (i) => `${plural(i.n, "membro ha", "membri hanno")} il ruolo di fermata ma nessun tag da fermata.`],
+    closed_stop: ["Fermata dismessa", (i) => `${plural(i.n, "fermata è segnata", "fermate sono segnate")} come non più in uso.`],
+    bad_role: ["Ruoli da correggere", (i) => `${plural(i.n, "membro ha", "membri hanno")} un ruolo mancante o non previsto.`],
+    outside: ["Esce dai confini", (i) => `${plural(i.n, "membro è", "membri sono")} fuori dall'area italiana: percorso e fermate non si possono controllare del tutto.`],
+    old_scheme: ["Vecchio schema", () => "Andata e ritorno sono nella stessa relazione (schema 1): conviene una relazione per direzione."],
+    direction_roles: ["Ruoli di direzione superflui", () => "Nello schema 2 le way non hanno i ruoli forward e backward."],
+    stop_no_name: ["Fermate senza nome", (i) => plural(i.n, "fermata", "fermate") + "."],
+    no_ref: ["Manca il numero", () => "La relazione non ha il tag ref."],
+    no_operator: ["Manca l'operatore", () => "Non ci sono né operator né network."],
+    no_from_to: ["Mancano partenza e arrivo", () => "Non ci sono i tag from e to."],
+    from_to: ["Partenza e arrivo diversi dalle fermate", both("Tag", "fermate")],
+    from_to_swapped: ["Partenza e arrivo scambiati", both("Tag", "fermate")],
+    bad_colour: ["Colore non valido", (i) => `colour=${i.osm}: serve un nome o un codice come #1a2b3c.`],
+    fixme: ["Nota dei mappatori", (i) => i.osm],
+    no_master: ["Senza route_master", () => "Le direzioni della linea non sono raccolte in una route_master."],
+    many_masters: ["Più route_master", () => "La relazione è membro di più di una route_master."],
+    master_ref: ["Numero diverso dalla route_master", both("Relazione", "route_master")],
+    master_mode: ["Mezzo diverso dalla route_master", both("Relazione", "route_master")],
+    stops_missing: ["Fermate mancanti", (i) => `${plural(i.n, "fermata dell'orario non è", "fermate dell'orario non sono")} nella relazione.`],
+    stops_extra: ["Fermate in più", (i) => `${plural(i.n, "fermata della relazione non è", "fermate della relazione non sono")} nell'orario.`],
+    stop_moved: ["Fermate spostate", (i) => `${plural(i.n, "fermata con lo stesso nome è", "fermate con lo stesso nome sono")} a più di 100 metri dalla posizione dell'orario.`],
+    stop_names: ["Nomi delle fermate", (i) => `${plural(i.n, "fermata ha", "fermate hanno")} un nome del tutto diverso.`],
+    stop_codes: ["Numeri delle fermate", (i) => `${plural(i.n, "palina ha", "paline hanno")} un numero diverso.`],
+    ref_differs: ["Numero della linea diverso", both("OSM", "orario")],
+    ref_variant: ["Variante della linea", both("OSM", "orario")],
+    colour_differs: ["Colore diverso", both("OSM", "orario")],
+    operator_differs: ["Operatore diverso", both("OSM", "orario")],
+    to_differs: ["Destinazione diversa", both("OSM", "orario")],
+    gtfs_stale: ["Codice GTFS non più valido", (i) => `gtfs:route_id=${i.osm} non è nell'orario attuale.`],
+    path_differs: ["Percorso diverso", (i) => `Il ${i.n}% del percorso dell'operatore è lontano più di 60 metri dalla relazione.`],
+    variants_missing: ["Varianti senza relazione", (i) => `${plural(i.n, "altro percorso frequente", "altri percorsi frequenti")} di questa linea non sono su OSM.`],
+    not_in_feed: ["Assente dall'orario", () => "L'operatore pubblica tutte le linee e questa non c'è più."],
+  };
+  function both(a, b) { return (i) => `${a}: ${i.osm || "niente"}; ${b}: ${i.other || "niente"}.`; }
+
+  const FLAGS = [["positions", "Posizioni"], ["sequences", "Fermate Servite"], ["stop_names", "Nomi Fermate"], ["stop_codes", "Numeri Fermate"], ["line_refs", "Numeri Linee"],
+    ["line_names", "Nomi Linee"], ["operators", "Operatori"], ["headsigns", "Destinazioni"], ["colours", "Colori"], ["shapes", "Percorsi"], ["ids", "Codici GTFS"], ["complete", "Elenco Completo"]];
+
+  const COLOR = Object.fromEntries([...MATCH, ...HEALTH].map(([t, c]) => [t, c]));
+  const NAME = Object.fromEntries([...MATCH, ...HEALTH].map(([t, , n]) => [t, n]));
+  const DESC = Object.fromEntries(MATCH.map(([t, , , d]) => [t, d]));
+  const NUM = new Intl.NumberFormat("it-IT");
+  const PCT = new Intl.NumberFormat("it-IT", { style: "percent", maximumFractionDigits: 1 });
+  const DATE_FMT = new Intl.DateTimeFormat("it-IT", { dateStyle: "medium", timeStyle: "short", timeZone: "Europe/Rome" });
+  const DAY_FMT = new Intl.DateTimeFormat("it-IT", { day: "numeric", month: "long", year: "numeric", timeZone: "Europe/Rome" });
+  function plural(n, one, many) { return `${NUM.format(n)} ${n === 1 ? one : many}`; }
+  function metres(m) { m = Number(m) || 0; return m >= 1000 ? `${NUM.format(Math.round(m / 100) / 10)} km` : `${NUM.format(m)} m`; }
+
+  // Filtri: "k:<mezzo>", "m:<confronto>", "h:<controllo>". Una relazione è visibile se
+  // tutte le sue categorie sono attive.
+  const ALL_KEYS = [...MODES.map(([t]) => "k:" + t), ...MATCH.map(([t]) => "m:" + t), ...HEALTH.map(([t]) => "h:" + t)];
+  const saved = JSON.parse(localStorage.getItem("tv-filters") || "null");
+  const enabled = new Set((saved || ALL_KEYS).filter((k) => ALL_KEYS.includes(k)));
+  const passes = (m, h, mode) => enabled.has("m:" + m) && enabled.has("h:" + h) && enabled.has("k:" + (MODE_OF[mode] || "bus"));
+
+  // ---------------------------------------------------------------- legenda
+  const legendEl = document.getElementById("legend-items");
+  const legendItems = {};
+  function legendGroup(title, prefix, items, swatch) {
+    const h = document.createElement("div");
+    h.className = "lg-title";
+    h.textContent = title;
+    legendEl.appendChild(h);
+    for (const [t, color, name, desc] of items) {
+      const key = prefix + t;
+      const btn = document.createElement("button");
+      btn.className = "lg-item";
+      btn.type = "button";
+      btn.setAttribute("aria-pressed", String(enabled.has(key)));
+      btn.innerHTML = `${swatch(color)}<span class="name">${name}</span><span class="lg-n"></span><span class="tip">${desc}</span>`;
+      btn.addEventListener("click", () => {
+        if (enabled.has(key)) enabled.delete(key); else enabled.add(key);
+        btn.setAttribute("aria-pressed", String(enabled.has(key)));
+        localStorage.setItem("tv-filters", JSON.stringify([...enabled]));
+        updateFiltered();
+        render(); // i filtri lavorano sui dati già scaricati: nessuna nuova richiesta
+      });
+      legendItems[key] = btn;
+      legendEl.appendChild(btn);
+    }
+  }
+  const issueEl = document.getElementById("issue");
+  function showAll() {
+    ALL_KEYS.forEach((k) => enabled.add(k));
+    Object.values(legendItems).forEach((b) => b.setAttribute("aria-pressed", "true"));
+    localStorage.removeItem("tv-filters");
+    if (issueEl.value) { issueEl.value = ""; reload(); }
+    updateFiltered();
+    render();
+  }
+  const updateFiltered = () => UI.setFiltered(!!issueEl.value || !ALL_KEYS.every((k) => enabled.has(k)), showAll);
+  legendGroup("Confronto Con L'Orario", "m:", MATCH, (c) => `<span class="swatch" style="background:${c}"></span>`);
+  legendGroup("Controllo Su OSM", "h:", HEALTH, (c) => `<span class="swatch ring" style="border-color:${c}"></span>`);
+  legendGroup("Mezzo", "k:", MODES, () => '<span class="swatch kind"></span>');
+  updateFiltered();
+
+  document.getElementById("atom").href = `${API}/v1/changes.atom`;
+  document.getElementById("docs").href = `${API}/docs`;
+
+  // ---------------------------------------------------------------- mappa
+  const map = UI.createMap(cfg);
+  const empty = { type: "FeatureCollection", features: [] };
+  const fc = (features) => ({ type: "FeatureCollection", features });
+  const by = (prop, list) => ["match", ["get", prop], ...list.flatMap(([t, c]) => [t, c]), "#94a3b8"];
+  const STOP_COLOR = [["ok", "#16a34a"], ["missing", "#dc2626"], ["extra", "#ea580c"], ["none", "#64748b"]];
+  const LINES_FROM = 11; // zoom da cui si vedono i percorsi
+
+  map.on("load", () => {
+    for (const id of ["lines", "routes", "sel-line", "sel-stops", "sel-issues"]) map.addSource(id, { type: "geojson", data: empty });
+    const width = (a, b, c) => ["interpolate", ["linear"], ["zoom"], 11, a, 14, b, 18, c];
+    map.addLayer({ id: "lines", type: "line", source: "lines", filter: ["!=", ["get", "match"], "feed_only"], layout: { "line-join": "round", "line-cap": "round" },
+      paint: { "line-color": by("match", MATCH), "line-width": width(1.4, 2.6, 5), "line-opacity": 0.75 } });
+    map.addLayer({ id: "lines-feed", type: "line", source: "lines", filter: ["==", ["get", "match"], "feed_only"],
+      paint: { "line-color": COLOR.feed_only, "line-width": width(1, 1.8, 3), "line-opacity": 0.6, "line-dasharray": [2, 2] } });
+    map.addLayer({ id: "routes", type: "circle", source: "routes",
+      paint: { "circle-radius": ["interpolate", ["linear"], ["zoom"], 8, 5, 13, 7, 17, 9], "circle-color": by("match", MATCH),
+        "circle-stroke-width": ["match", ["get", "health"], ["error", "warning"], 3, 1.5],
+        "circle-stroke-color": ["match", ["get", "health"], "error", COLOR.error, "warning", COLOR.warning, "#fff"] } });
+    // Relazione scelta: percorso, fermate e punti con un problema.
+    map.addLayer({ id: "sel-casing", type: "line", source: "sel-line", layout: { "line-join": "round", "line-cap": "round" },
+      paint: { "line-color": "#fff", "line-width": width(8, 10, 14), "line-opacity": 0.9 } });
+    map.addLayer({ id: "sel-line", type: "line", source: "sel-line", layout: { "line-join": "round", "line-cap": "round" },
+      paint: { "line-color": ["get", "color"], "line-width": width(4, 5.5, 8) } });
+    map.addLayer({ id: "sel-issues", type: "circle", source: "sel-issues",
+      paint: { "circle-radius": 11, "circle-color": "rgba(225,29,72,0.15)", "circle-stroke-width": 2.5, "circle-stroke-color": COLOR.error } });
+    map.addLayer({ id: "sel-stops", type: "circle", source: "sel-stops",
+      paint: { "circle-radius": ["interpolate", ["linear"], ["zoom"], 9, 2.5, 13, 5, 17, 8],
+        "circle-color": ["match", ["get", "s"], "missing", "#fff", by("s", STOP_COLOR)],
+        "circle-stroke-width": ["interpolate", ["linear"], ["zoom"], 9, 1, 13, 2], "circle-stroke-color": ["match", ["get", "s"], "missing", by("s", STOP_COLOR), "#fff"] } });
+
+    const clickable = ["routes", "lines", "lines-feed", "sel-stops"];
+    for (const layer of clickable) {
+      map.on("mouseenter", layer, () => (map.getCanvas().style.cursor = "pointer"));
+      map.on("mouseleave", layer, () => (map.getCanvas().style.cursor = ""));
+    }
+    map.on("click", (e) => {
+      const { x, y } = e.point, box = [[x - 5, y - 5], [x + 5, y + 5]];
+      const stop = map.queryRenderedFeatures(box, { layers: ["sel-stops"] })[0];
+      if (stop && shown) { // una fermata della relazione aperta: resta aperta
+        const s = JSON.parse(stop.properties.row);
+        openRoute(shown.id, e.lngLat, shown);
+        new maplibregl.Popup({ offset: 10 }).setLngLat(stop.geometry.coordinates).setHTML(stopHTML(s)).addTo(map);
+        return;
+      }
+      const point = map.queryRenderedFeatures(e.point, { layers: ["routes"] })[0];
+      if (point) return openRoute(point.properties.id, UI.pointOf(point));
+      const found = new Map();
+      for (const f of map.queryRenderedFeatures(box, { layers: ["lines", "lines-feed"] })) found.set(f.properties.id, f.properties);
+      if (found.size === 1) openRoute([...found.keys()][0], e.lngLat);
+      else if (found.size) choose([...found.values()], e.lngLat);
+    });
+    map.on("moveend", update);
+    update();
+    const wanted = params.get("r");
+    if (/^\d+$/.test(wanted || "")) openRoute("r" + wanted, null);
+    else if (/^f:/.test(wanted || "")) openRoute(wanted, null);
+  });
+
+  // ---------------------------------------------------------------- dati per tile
+  // Punti: la vista è divisa in tile (web mercator), scaricate una volta sola. Da lontano
+  // l'API conta le relazioni per celle; una tile con tutti i punti vale anche più da vicino.
+  const MIN_TZ = 3, MAX_TZ = 13, POINTS_FROM_TZ = 10, TILE_LIMIT = 1500, GRID = 4, CACHE_MAX = 600;
+  const cache = new Map(), pending = new Set();
+  let generation = null, epoch = 0;
+
+  const lon2x = (lon, z) => Math.floor(((lon + 180) / 360) * 2 ** z);
+  const lat2y = (lat, z) => {
+    const r = (Math.max(-85, Math.min(85, lat)) * Math.PI) / 180;
+    return Math.floor(((1 - Math.log(Math.tan(r) + 1 / Math.cos(r)) / Math.PI) / 2) * 2 ** z);
+  };
+  const x2lon = (x, z) => (x / 2 ** z) * 360 - 180;
+  const y2lat = (y, z) => (Math.atan(Math.sinh(Math.PI * (1 - (2 * y) / 2 ** z))) * 180) / Math.PI;
+  const tileBbox = (z, x, y) => [x2lon(x, z), y2lat(y + 1, z), x2lon(x + 1, z), y2lat(y, z)];
+
+  function visibleTiles() {
+    const z = Math.max(MIN_TZ, Math.min(MAX_TZ, Math.floor(map.getZoom())));
+    const b = map.getBounds(), tiles = [];
+    const x1 = lon2x(Math.min(179.999, b.getEast()), z), y1 = lat2y(b.getSouth(), z);
+    for (let x = lon2x(Math.max(-180, b.getWest()), z); x <= x1; x++) for (let y = lat2y(b.getNorth(), z); y <= y1; y++) tiles.push([z, x, y]);
+    return tiles;
+  }
+  function cached(z, x, y) {
+    const own = cache.get(`${z}/${x}/${y}`);
+    if (own) return own;
+    for (let dz = 1; z - dz >= MIN_TZ; dz++) {
+      const anc = cache.get(`${z - dz}/${x >> dz}/${y >> dz}`);
+      if (anc && !anc.clustered) return anc;
+    }
+    return null;
+  }
+  const withIssue = (q) => { if (issueEl.value) q.issue = issueEl.value; return new URLSearchParams(q); };
+
+  async function fetchTile(z, x, y) {
+    const key = `${z}/${x}/${y}`, mine = epoch;
+    if (pending.has(key)) return;
+    pending.add(key);
+    try {
+      const data = await UI.getJSON(`${API}/v1/routes?${withIssue({ bbox: tileBbox(z, x, y).map((v) => v.toFixed(6)).join(","),
+        limit: String(z >= POINTS_FROM_TZ ? TILE_LIMIT : 1), grid: String(GRID) })}`);
+      if (mine !== epoch) return; // filtro cambiato nel frattempo
+      if (generation !== null && data.generation !== generation) cache.clear(); // nuovi dati sul server
+      generation = data.generation;
+      cache.set(key, { clustered: !!data.clustered, features: data.features });
+      while (cache.size > CACHE_MAX) cache.delete(cache.keys().next().value);
+      UI.notice("");
+    } catch (err) {
+      console.error(key, err);
+      UI.notice(UI.errorText(err), "Riprova", update);
+    } finally {
+      pending.delete(key);
+    }
+  }
+
+  let loads = 0, lineTiles = null;
+  const newLineTiles = () => UI.tileLoader({ zoom: 11, onChange: render,
+    load: async (bbox) => {
+      const data = await UI.getJSON(`${API}/v1/lines?${withIssue({ bbox })}`);
+      for (const f of data.features) f.id = `${f.properties.id}@${bbox}`; // ogni tile ha il suo pezzo
+      return data;
+    } });
+  function reload() {
+    epoch++;
+    cache.clear();
+    pending.clear();
+    lineTiles = newLineTiles();
+    update();
+  }
+  issueEl.addEventListener("change", () => { updateFiltered(); reload(); });
+
+  async function update() {
+    lineTiles ??= newLineTiles();
+    if (map.getZoom() >= LINES_FROM) lineTiles.update();
+    const queue = visibleTiles().filter(([z, x, y]) => !cached(z, x, y));
+    render();
+    if (!queue.length) return;
+    const loading = document.getElementById("loading");
+    loading.hidden = false;
+    loads++;
+    await Promise.all(Array.from({ length: Math.min(6, queue.length) }, async () => {
+      while (queue.length) {
+        await fetchTile(...queue.shift());
+        render();
+      }
+    }));
+    if (--loads === 0) loading.hidden = true;
+  }
+
+  // ---------------------------------------------------------------- disegno
+  const markers = new Map(); // chiave aggregato -> marker HTML
+  let hoverPopup = null;
+
+  function render() {
+    if (!map.getSource("routes")) return;
+    const withLines = map.getZoom() >= LINES_FROM;
+    const seen = new Set(), used = new Set(), points = [], clusters = [];
+    for (const [z, x, y] of visibleTiles()) {
+      const t = cached(z, x, y);
+      if (!t || used.has(t)) continue;
+      used.add(t);
+      if (t.clustered) { clusters.push(...t.features); continue; }
+      for (const f of t.features) {
+        const p = f.properties;
+        // Da vicino chi ha un percorso si vede come linea: il punto sarebbe un doppione.
+        if (seen.has(p.id) || (withLines && p.line) || !passes(p.match, p.health, p.mode)) continue;
+        seen.add(p.id);
+        points.push(UI.withPoint(f));
+      }
+    }
+    map.getSource("routes").setData(fc(points));
+    map.getSource("lines").setData(withLines && lineTiles ? fc(lineTiles.features().filter((f) => passes(f.properties.match, f.properties.health, f.properties.mode))) : empty);
+    renderClusters(clusters);
+  }
+
+  const MIN_SPACING = 110; // distanza minima in px tra i centri di due aggregati
+  const pieRadius = (total) => Math.round(21 + 7 * Math.log10(total + 1));
+
+  // Unisce gli aggregati che sullo schermo si sovrapporrebbero.
+  function mergeOnScreen(clusters) {
+    const items = [];
+    for (const f of clusters) {
+      const counts = {}, health = {};
+      let total = 0;
+      for (const [key, n] of Object.entries(f.properties.counts)) {
+        const [m, h, mode] = key.split("|");
+        if (!n || !passes(m, h, mode)) continue;
+        counts[m] = (counts[m] || 0) + n;
+        health[h] = (health[h] || 0) + n;
+        total += n;
+      }
+      if (!total) continue;
+      const [lon, lat] = f.geometry.coordinates, pt = map.project([lon, lat]);
+      items.push({ lon, lat, x: pt.x, y: pt.y, counts, health, total });
+    }
+    items.sort((a, b) => b.total - a.total);
+    const kept = [];
+    for (const it of items) {
+      const host = kept.find((k) => Math.hypot(k.x - it.x, k.y - it.y) < Math.max(MIN_SPACING, pieRadius(k.total) + pieRadius(it.total) + 12));
+      if (!host) { kept.push(it); continue; }
+      const w = host.total + it.total;
+      for (const k of ["lon", "lat", "x", "y"]) host[k] = (host[k] * host.total + it[k] * it.total) / w;
+      for (const k of ["counts", "health"]) for (const [t, n] of Object.entries(it[k])) host[k][t] = (host[k][t] || 0) + n;
+      host.total = w;
+    }
+    return kept;
+  }
+
+  function renderClusters(clusters) {
+    const keep = new Set();
+    for (const c of mergeOnScreen(clusters)) {
+      const center = [c.lon, c.lat];
+      const sig = `${c.lon.toFixed(5)},${c.lat.toFixed(5)}|${JSON.stringify(c.counts)}|${JSON.stringify(c.health)}`;
+      keep.add(sig);
+      if (markers.has(sig)) continue;
+      const el = pieElement(c);
+      el.addEventListener("click", (e) => {
+        e.stopPropagation();
+        hoverPopup?.remove();
+        map.easeTo({ center, zoom: Math.min(map.getZoom() + 2, 16) });
+      });
+      el.addEventListener("pointerenter", (e) => {
+        if (e.pointerType !== "mouse" || !HOVER.matches) return; // al tocco: solo ingrandimento
+        hoverPopup?.remove();
+        hoverPopup = new maplibregl.Popup({ closeButton: false, offset: el.offsetWidth / 2 + 4, className: "pie-popup" })
+          .setLngLat(center).setHTML(pieDetails(c)).addTo(map);
+      });
+      el.addEventListener("pointerleave", () => { hoverPopup?.remove(); hoverPopup = null; });
+      markers.set(sig, new maplibregl.Marker({ element: el }).setLngLat(center).addTo(map));
+    }
+    for (const [sig, m] of markers) if (!keep.has(sig)) { m.remove(); markers.delete(sig); }
+  }
+
+  // Anello esterno: confronto con l'orario; interno: controllo su OSM.
+  function ring(r, outer, inner, parts, total) {
+    let angle = -Math.PI / 2, out = "";
+    const p = (rad, a) => `${(r + rad * Math.cos(a)).toFixed(2)} ${(r + rad * Math.sin(a)).toFixed(2)}`;
+    for (const [color, n] of parts) {
+      const frac = n / total;
+      if (frac <= 0) continue;
+      if (frac >= 0.9999) return `<circle cx="${r}" cy="${r}" r="${(outer + inner) / 2}" fill="none" stroke="${color}" stroke-width="${outer - inner}"/>`;
+      const a1 = angle + frac * 2 * Math.PI, large = frac > 0.5 ? 1 : 0;
+      out += `<path d="M ${p(outer, angle)} A ${outer} ${outer} 0 ${large} 1 ${p(outer, a1)} L ${p(inner, a1)} A ${inner} ${inner} 0 ${large} 0 ${p(inner, angle)} Z" fill="${color}"/>`;
+      angle = a1;
+    }
+    return out;
+  }
+  const pieHealth = (t) => (t === "none" ? "var(--line)" : COLOR[t]);
+  function pieElement({ counts, health, total }) {
+    const r = pieRadius(total), r1 = r * 0.74, r2 = r * 0.56, size = r * 2;
+    const el = document.createElement("div");
+    el.className = "pie";
+    el.innerHTML = `<svg width="${size}" height="${size}" viewBox="0 0 ${size} ${size}"><circle cx="${r}" cy="${r}" r="${r}" class="bg"/>
+      ${ring(r, r, r1 + 1, MATCH.map(([t, c]) => [c, counts[t] || 0]), total)}${ring(r, r1, r2 + 1, HEALTH.map(([t]) => [pieHealth(t), health[t] || 0]), total)}
+      <text x="50%" y="50%" text-anchor="middle" dominant-baseline="central" font-size="${Math.max(10, Math.round(r2 * 0.6))}">${NUM.format(total)}</text></svg>`;
+    return el;
+  }
+  function pieDetails({ counts, health, total }) {
+    const row = (sw, name, n) => `<tr><td>${sw}${name}</td><td class="n">${PCT.format(n / total)}</td><td class="n">${NUM.format(n)}</td></tr>`;
+    const m = MATCH.filter(([t]) => counts[t]).map(([t, c, n]) => row(`<span class="sw" style="background:${c}"></span>`, n, counts[t])).join("");
+    const h = HEALTH.filter(([t]) => health[t]).map(([t, , n]) => row(`<span class="sw ring" style="border-color:${pieHealth(t)}"></span>`, n, health[t])).join("");
+    return `<div class="pie-details"><b>${plural(total, "linea", "linee")}</b><table>${m}<tr class="sep"><td colspan="3"></td></tr>${h}</table>
+      <div class="hint">Clic per ingrandire</div></div>`;
+  }
+
+  // ---------------------------------------------------------------- dettagli
+  let shown = null; // relazione aperta
+  function select(d) {
+    shown = d;
+    const f = (geometry, properties) => ({ type: "Feature", geometry, properties });
+    map.getSource("sel-line").setData(d?.geometry ? f(d.geometry, { color: COLOR[d.match] }) : empty);
+    map.getSource("sel-stops").setData(fc((d?.stops || []).map((s) => f({ type: "Point", coordinates: s.at || s.fat }, { s: s.s, row: JSON.stringify(s) }))));
+    map.getSource("sel-issues").setData(empty);
+    const dim = d ? 0.18 : null; // le altre linee si fanno da parte
+    map.setPaintProperty("lines", "line-opacity", dim ?? 0.75);
+    map.setPaintProperty("lines-feed", "line-opacity", dim ?? 0.6);
+    const url = new URL(location.href);
+    if (d) url.searchParams.set("r", d.osm ? d.osm.id : d.id); else url.searchParams.delete("r");
+    history.replaceState(history.state, "", url);
+  }
+  // Lo spazio libero accanto alla scheda: a destra sul computer, in basso sul telefono.
+  const room = () => (innerWidth > 720 ? { top: 60, bottom: 60, left: 60, right: 480 } : { top: 90, bottom: innerHeight * 0.62, left: 40, right: 60 });
+  function showPlaces(at) {
+    map.getSource("sel-issues").setData(fc(at.map((c) => ({ type: "Feature", properties: {}, geometry: { type: "Point", coordinates: c } }))));
+    const b = at.reduce((x, c) => x.extend(c), new maplibregl.LngLatBounds(at[0], at[0]));
+    map.fitBounds(b, { maxZoom: 17, duration: 600, padding: room() });
+  }
+
+  const title = (d) => `${d.ref ? `<span class="ref" style="--c:${COLOR[d.match]}">${esc(d.ref)}</span>` : ""}${esc(d.name || (d.ref ? MODE_NAME[d.mode] : "Linea senza nome"))}`;
+
+  // Più linee nello stesso punto: si sceglie da un elenco.
+  function choose(list, lngLat) {
+    const popup = UI.openDetails(lngLat);
+    list.sort((a, b) => a.ref.localeCompare(b.ref, "it", { numeric: true }) || a.name.localeCompare(b.name));
+    popup.setHTML(`<div class="popup"><h3>${plural(list.length, "linea passa", "linee passano")} di qui</h3>
+      <ul class="choices">${list.map((d) => `<li><button type="button" data-id="${esc(d.id)}">${title(d)}</button></li>`).join("")}</ul></div>`);
+    document.querySelectorAll("#sheet-body [data-id]").forEach((b) => b.addEventListener("click", () => openRoute(b.dataset.id, lngLat)));
+  }
+
+  async function openRoute(id, lngLat, known) {
+    const popup = UI.openDetails(lngLat || map.getCenter(), () => select(null));
+    let d = known;
+    try {
+      d ??= await UI.getJSON(`${API}/v1/routes/${encodeURIComponent(id)}`);
+    } catch (err) {
+      popup.setHTML(`<div class="popup">${err.status === 404 ? "Questa relazione non c'è più, o non è una linea di trasporto pubblico in Italia." : UI.errorText(err)}</div>`);
+      return;
+    }
+    if (!popup.isOpen()) return;
+    if (!lngLat) { // aperta da un collegamento
+      popup.setPosition(d.point);
+      if (!placed) fit(d);
+    }
+    popup.setHTML(detailsHTML(d));
+    select(d);
+    wire(d);
+  }
+  function fit(d) {
+    const pts = d.stops.map((s) => s.at || s.fat);
+    if (d.geometry) d.geometry.coordinates.forEach((l) => pts.push(...l));
+    if (!pts.length) return;
+    const b = pts.reduce((x, c) => x.extend(c), new maplibregl.LngLatBounds(pts[0], pts[0]));
+    map.fitBounds(b, { maxZoom: 15, duration: 600, padding: room() });
+  }
+
+  const STOP_TEXT = { missing: "Nell'orario, non nella relazione", extra: "Nella relazione, non nell'orario" };
+  function stopHTML(s) {
+    const osm = s.o && `https://www.openstreetmap.org/${{ n: "node", w: "way", r: "relation" }[s.o[0]]}/${s.o.slice(1)}`;
+    return `<div class="popup"><b>${esc(s.n || s.fn || "Fermata senza nome")}</b>${s.r ? ` (${esc(s.r)})` : ""}
+      ${STOP_TEXT[s.s] ? `<div class="muted">${STOP_TEXT[s.s]}</div>` : ""}
+      ${s.n && s.fn ? `<div class="muted">Orario: ${esc(s.fn)}${s.d ? `, a ${metres(s.d)}` : ""}</div>` : ""}
+      ${osm ? `<div class="links"><a href="${osm}" target="_blank" rel="noopener">OpenStreetMap</a></div>` : ""}</div>`;
+  }
+
+  function detailsHTML(d) {
+    const t = d.tags || {}, count = { ok: 0, missing: 0, extra: 0, none: 0 };
+    d.stops.forEach((s) => count[s.s]++);
+    const summary = d.match === "feed_only" ? NUM.format(count.missing)
+      : count.none ? NUM.format(count.none)
+      : [plural(count.ok, "in comune", "in comune"), count.missing && plural(count.missing, "mancante", "mancanti"), count.extra && `${NUM.format(count.extra)} in più`].filter(Boolean).join(", ");
+    const issues = d.issues.map((i, n) => {
+      const [name, text] = ISSUES[i.code] || [i.code, () => ""];
+      return `<li style="--c:${COLOR[i.level]}"><span class="lv" title="${NAME[i.level]}"></span><span class="tx">${name}<small>${esc(text(i))}</small></span>
+        ${i.at ? `<button type="button" data-issue="${n}">Mostra</button>` : ""}</li>`;
+    }).join("");
+    const facts = [t.from && t.to && `${t.from} → ${t.to}`, d.operator, d.length && `${metres(d.length)} di percorso`].filter(Boolean).map(esc).join(" · ");
+    const l = d.line, f = d.feed, colour = l?.colour && /^#[0-9A-F]{6}$/i.test(l.colour) ? l.colour : null;
+    const partial = f && !f.trust.sequences && d.match === "same" ? '<div class="small-note muted">Per questa fonte le fermate servite non sono affidabili: il confronto si limita a riconoscere la linea.</div>' : "";
+    return `<div class="popup">
+      <h3>${title(d)}<span class="h-sub">${MODE_NAME[d.mode] || esc(d.mode)}${facts ? ` · ${facts}` : ""}</span></h3>
+      <div class="badges"><span class="badge" style="background:${COLOR[d.match]}">${NAME[d.match]}</span>
+        ${d.osm ? `<span class="badge health" style="--c:${COLOR[d.health]}">${NAME[d.health]}</span>` : ""}</div>
+      <div>${DESC[d.match]}.</div>${partial}
+      ${d.osm ? `<div class="editors"><button type="button" class="ed primary" id="josm">Apri In JOSM</button>
+        <a class="ed" href="${esc(d.osm.url)}" target="_blank" rel="noopener">Relazione ${d.osm.id}</a>
+        ${(d.masters || []).map((m) => `<a class="ed" href="https://www.openstreetmap.org/relation/${m}" target="_blank" rel="noopener">Route Master</a>`).join("")}</div>` : ""}
+      ${issues ? `<h4>Problemi</h4><ul class="issues">${issues}</ul>` : ""}
+      ${d.stops.length ? `<details${d.match === "differs" || d.match === "feed_only" ? " open" : ""}><summary>Fermate: ${summary}</summary><ol class="stops">${d.stops.map((s, i) =>
+        `<li class="${s.s}" data-stop="${i}" style="--c:${STOP_COLOR.find(([k]) => k === s.s)[1]}">${esc(s.n || s.fn || "Senza nome")}${s.r ? ` <span class="muted">${esc(s.r)}</span>` : ""}
+          ${STOP_TEXT[s.s] && d.match !== "feed_only" ? `<small>${STOP_TEXT[s.s]}</small>` : ""}</li>`).join("")}</ol></details>` : ""}
+      ${f ? `<h4>${d.match === "osm_only" ? "Orario in cui manca" : "Orario"}</h4>
+        <div>${colour ? `<span class="ref" style="--c:${colour}">${esc(l.ref || " ")}</span>` : l?.ref ? `<b>${esc(l.ref)}</b> ` : ""}${esc(l?.name || "")}</div>
+        <div class="muted">${[l?.headsign && `Destinazione ${l.headsign}`, l?.trips > 0 && plural(l.trips, "corsa prevista", "corse previste"), l?.variants > 1 && `${l.variants} percorsi diversi`].filter(Boolean).map(esc).join(" · ")}</div>
+        <div class="links"><a href="${esc(f.page)}" target="_blank" rel="noopener">${esc(f.name)} (${f.source === "nap" ? "CCISS" : "BusOne"})</a></div>
+        ${flagsHTML(f.trust)}${f.note ? `<div class="small-note muted">${esc(f.note)}</div>` : ""}
+        <div class="small-note muted">Non copiare l'orario in OSM: verifica sul posto o su una fonte ammessa.</div>` : ""}
+    </div>`;
+  }
+  const flagsHTML = (trust) => `<div class="flags">${FLAGS.map(([k, n]) => `<span class="${trust[k] ? "flag-yes" : "flag-no"}" title="${trust[k] ? "Affidabile" : "Non affidabile"}">${n}</span>`).join("")}</div>`;
+
+  function wire(d) {
+    const box = document.getElementById("sheet-body");
+    box.querySelectorAll("[data-issue]").forEach((b) => b.addEventListener("click", () => showPlaces(d.issues[b.dataset.issue].at)));
+    box.querySelectorAll("[data-stop]").forEach((li) => li.addEventListener("click", () => { const s = d.stops[li.dataset.stop]; showPlaces([s.at || s.fat]); }));
+    box.querySelector("#josm")?.addEventListener("click", async (e) => {
+      const b = e.currentTarget;
+      try {
+        await fetch(`http://127.0.0.1:8111/load_object?${new URLSearchParams({ objects: `r${d.osm.id}`, relation_members: "true" })}`, { mode: "no-cors" });
+        flash(b, "Inviata a JOSM");
+      } catch (err) {
+        flash(b, "JOSM non risponde");
+      }
+    });
+  }
+
+  // ---------------------------------------------------------------- fonti
+  const feedsEl = document.getElementById("feeds");
+  feedsEl.addEventListener("toggle", async () => {
+    if (!feedsEl.open || feedsEl.dataset.loaded) return;
+    const body = document.getElementById("feeds-body");
+    try {
+      const { feeds } = await UI.getJSON(`${API}/v1/feeds`);
+      feedsEl.dataset.loaded = "1";
+      feeds.sort((a, b) => (b.audit?.relations || 0) - (a.audit?.relations || 0) || a.name.localeCompare(b.name));
+      const pct = (r) => (r?.total ? PCT.format(r.ok / r.total) : null);
+      body.innerHTML = feeds.map((f) => {
+        const a = f.audit;
+        const facts = [f.stats && `${plural(f.stats.lines, "linea", "linee")}, ${plural(f.stats.stops, "fermata", "fermate")}`,
+          a?.relations && `${plural(a.relations, "relazione trovata", "relazioni trovate")}`, pct(a?.stops) && `fermate presenti ${pct(a.stops)}`,
+          pct(a?.stop_names) && `nomi uguali ${pct(a.stop_names)}`].filter(Boolean).join(" · ");
+        return `<details><summary>${esc(f.name)} <span class="muted">${esc(f.area)}</span></summary>
+          ${f.disabled ? "<p>Non usata.</p>" : `<p>${facts || "Non ancora caricata"}</p>`}${flagsHTML(f.trust)}
+          ${f.note ? `<p>${esc(f.note)}</p>` : ""}
+          <p><a href="${esc(f.page)}" target="_blank" rel="noopener">${f.source === "nap" ? "CCISS" : "BusOne"}</a>${f.checked_at ? `, controllata il ${DAY_FMT.format(new Date(f.checked_at))}` : ""}${f.error ? ", ultimo aggiornamento non riuscito" : ""}</p></details>`;
+      }).join("");
+    } catch (err) {
+      body.textContent = UI.errorText(err);
+    }
+  });
+
+  // ---------------------------------------------------------------- stato e totali
+  const fmtDate = (s) => (s ? DATE_FMT.format(new Date(s)) : "sconosciuto");
+  async function loadStatus() {
+    try {
+      const s = await UI.getJSON(`${API}/v1/status`);
+      const errors = Object.keys(s.errors || {});
+      let state = "ok", text = "Dati aggiornati";
+      if (errors.length) { state = "bad"; text = "Problema di aggiornamento: " + errors.join(", "); }
+      else if (s.osm?.status !== "ready") { state = "updating"; text = "Importazione dei dati OSM in corso"; }
+      else if (!s.build) { state = "updating"; text = "Primo confronto in corso"; }
+      else if (s.feeds.loaded + s.feeds.failed < s.feeds.total) { state = "updating"; text = `Orari caricati: ${s.feeds.loaded} su ${s.feeds.total}`; }
+      UI.setStatus(state, text, `<div>Dati OSM aggiornati al: ${fmtDate(s.osm?.timestamp)}</div>
+        <div>Ultimo confronto: ${fmtDate(s.build?.built_at)}</div>
+        <div>Orari caricati: ${s.feeds.loaded} su ${s.feeds.total}, ultimo controllo ${fmtDate(s.feeds.checked_at)}</div>`);
+    } catch (err) {
+      UI.setStatus("bad", "API non raggiungibile", `<div>${esc(API)}</div>`);
+    }
+  }
+  async function loadStats() {
+    try {
+      const s = await UI.getJSON(`${API}/v1/stats`);
+      const set = (key, n) => { legendItems[key].querySelector(".lg-n").textContent = NUM.format(n || 0); };
+      for (const [t] of MATCH) set("m:" + t, s.matches?.[t]);
+      for (const [t] of HEALTH) set("h:" + t, t === "none" ? s.matches?.feed_only : s.health?.[t]);
+      for (const [t, list] of MODES) set("k:" + t, list.reduce((n, m) => n + (s.modes?.[m] || 0), 0));
+      const chosen = issueEl.value;
+      issueEl.length = 1;
+      for (const [code, n] of Object.entries(s.issues || {}).sort((a, b) => b[1] - a[1]))
+        if (ISSUES[code]) issueEl.add(new Option(`${ISSUES[code][0]} (${NUM.format(n)})`, code));
+      issueEl.value = chosen;
+    } catch (err) { /* i totali sono facoltativi */ }
+  }
+  loadStatus();
+  loadStats();
+  setInterval(() => { loadStatus(); loadStats(); }, 5 * 60 * 1000);
+})();
