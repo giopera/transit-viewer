@@ -18,6 +18,7 @@ import (
 var (
 	matches  = []string{"same", "differs", "osm_only", "feed_only", "no_data"}
 	healths  = []string{"ok", "info", "warning", "error", "none"}
+	schemes  = []string{"v1", "v2", "unset"}
 	codeRE   = regexp.MustCompile(`^[a-z_]{2,40}$`)
 	errBBox  = errors.New("bbox must be minLon,minLat,maxLon,maxLat")
 	allModes = func() (l []string) {
@@ -48,7 +49,7 @@ func (f *filter) where() string {
 	return strings.Join(f.sql, " AND ")
 }
 
-// parseFilter reads bbox, match, health, modes, issue, feed, operator and q.
+// parseFilter reads bbox, match, health, modes, scheme, issue, feed, operator and q.
 // geometry is the column that must be in the bbox.
 func parseFilter(r *http.Request, needBBox bool, geometry string) (*filter, error) {
 	q := r.URL.Query()
@@ -77,7 +78,7 @@ func parseFilter(r *http.Request, needBBox bool, geometry string) (*filter, erro
 	for _, x := range []struct {
 		name, column string
 		known        []string
-	}{{"match", "match", matches}, {"health", "health", healths}, {"modes", "mode", allModes}} {
+	}{{"match", "match", matches}, {"health", "health", healths}, {"modes", "mode", allModes}, {"scheme", "scheme", schemes}} {
 		if list := splitList(q.Get(x.name)); len(list) > 0 {
 			for _, v := range list {
 				if !slices.Contains(x.known, v) {
@@ -124,7 +125,7 @@ func (s *Server) begin(w http.ResponseWriter, r *http.Request, err error) (int, 
 	return gen, !cached(w, r, gen)
 }
 
-const summaryColumns = `id, mode, match, health, COALESCE(ref, ''), COALESCE(name, ''), COALESCE(operator, ''), COALESCE(feed, ''), osm_id, codes`
+const summaryColumns = `id, mode, match, health, COALESCE(ref, ''), COALESCE(name, ''), COALESCE(operator, ''), COALESCE(feed, ''), osm_id, codes, COALESCE(scheme, '')`
 
 type summary struct {
 	ID       string   `json:"id"`
@@ -137,11 +138,12 @@ type summary struct {
 	Feed     string   `json:"feed,omitempty"`
 	OSM      *int64   `json:"osm_id,omitempty"`
 	Codes    []string `json:"codes,omitempty"`
-	Lines    bool     `json:"line,omitempty"` // it has a path, see /v1/lines
+	Scheme   string   `json:"scheme,omitempty"` // v1, v2 or unset; empty without a relation
+	Lines    bool     `json:"line,omitempty"`   // it has a path, see /v1/lines
 }
 
 func (x *summary) fields() []any {
-	return []any{&x.ID, &x.Mode, &x.Match, &x.Health, &x.Ref, &x.Name, &x.Operator, &x.Feed, &x.OSM, &x.Codes}
+	return []any{&x.ID, &x.Mode, &x.Match, &x.Health, &x.Ref, &x.Name, &x.Operator, &x.Feed, &x.OSM, &x.Codes, &x.Scheme}
 }
 
 // routes: points on the map, or how many there are in each cell of a grid when they are too many.
@@ -183,7 +185,7 @@ func (s *Server) routes(w http.ResponseWriter, r *http.Request) {
 	rows, err = s.pool.Query(ctx, `
 		SELECT ST_X(c), ST_Y(c), n, counts FROM (
 			SELECT ST_Centroid(ST_Collect(geom)) AS c, sum(k)::int AS n, jsonb_object_agg(combo, k) AS counts
-			FROM (SELECT ST_SnapToGrid(geom, `+f.arg(cell)+`::float8) AS cellg, match || '|' || health || '|' || mode AS combo, count(*) AS k, ST_Collect(geom) AS geom
+			FROM (SELECT ST_SnapToGrid(geom, `+f.arg(cell)+`::float8) AS cellg, match || '|' || health || '|' || mode || '|' || COALESCE(scheme, '') AS combo, count(*) AS k, ST_Collect(geom) AS geom
 				FROM result WHERE `+f.where()+` GROUP BY 1, 2) s
 			GROUP BY cellg) t`, f.args...)
 	if err != nil {
@@ -321,7 +323,7 @@ func (s *Server) route(w http.ResponseWriter, r *http.Request) {
 		fail(w, r, err)
 		return
 	}
-	out := map[string]any{"id": x.ID, "mode": x.Mode, "match": x.Match, "health": x.Health, "ref": x.Ref, "name": x.Name, "operator": x.Operator,
+	out := map[string]any{"id": x.ID, "mode": x.Mode, "match": x.Match, "health": x.Health, "ref": x.Ref, "name": x.Name, "operator": x.Operator, "scheme": x.Scheme,
 		"point": []float64{lon, lat}, "issues": json.RawMessage(issues), "generation": gen}
 	if x.OSM != nil {
 		out["osm"] = map[string]any{"id": *x.OSM, "version": version, "url": fmt.Sprintf("https://www.openstreetmap.org/relation/%d", *x.OSM)}

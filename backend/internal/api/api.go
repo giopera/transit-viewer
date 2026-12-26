@@ -26,7 +26,7 @@ import (
 )
 
 // Version of the API, reported by / and /v1/status.
-const Version = "0.1.0"
+const Version = "0.2.0"
 
 //go:embed openapi.json
 var openapiJSON []byte
@@ -54,6 +54,7 @@ func New(cfg *config.Config, pool *pgxpool.Pool, list []*feeds.Feed) http.Handle
 	mux.HandleFunc("GET /{$}", s.root)
 	mux.HandleFunc("GET /v1/routes", s.routes)
 	mux.HandleFunc("GET /v1/routes/{id}", s.route)
+	mux.HandleFunc("GET /v1/masters/{id}", s.master)
 	mux.HandleFunc("GET /v1/lines", s.lines)
 	mux.HandleFunc("GET /v1/list", s.list)
 	mux.HandleFunc("GET /v1/feeds", s.listFeeds)
@@ -188,7 +189,7 @@ func (s *Server) generation(ctx context.Context) (int, error) {
 // cached sets ETag and Cache-Control and reports whether the client already
 // has this generation of the response (then 304 has been written).
 func cached(w http.ResponseWriter, r *http.Request, gen int) bool {
-	sum := sha1.Sum([]byte(fmt.Sprintf("%d|%s|%s", gen, r.URL.RawQuery, r.URL.Path)))
+	sum := sha1.Sum([]byte(fmt.Sprintf("%s|%d|%s|%s", Version, gen, r.URL.RawQuery, r.URL.Path)))
 	tag := `W/"` + hex.EncodeToString(sum[:])[:20] + `"`
 	w.Header().Set("ETag", tag)
 	w.Header().Set("Cache-Control", "public, max-age=60")

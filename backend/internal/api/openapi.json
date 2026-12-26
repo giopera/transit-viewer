@@ -2,7 +2,7 @@
  "openapi": "3.1.0",
  "info": {
   "title": "Transit API",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Public transport relations of OpenStreetMap (ODbL) checked by themselves and compared with the timetables published by the Italian operators, through BusOne and the CCISS National Access Point. Read-only: nothing here edits OpenStreetMap. The timetables cannot be copied into OpenStreetMap unless their licence allows it."
  },
  "paths": {
@@ -42,6 +42,15 @@
       "in": "query",
       "required": false,
       "description": "comma-separated values of route=*: bus, tram, train, ...",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "scheme",
+      "in": "query",
+      "required": false,
+      "description": "comma-separated versions of the public transport scheme: v1, v2, unset",
       "schema": {
        "type": "string"
       }
@@ -134,6 +143,29 @@
     }
    }
   },
+  "/v1/masters/{id}": {
+   "get": {
+    "summary": "One route_master with its relations and their paths",
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK"
+     },
+     "404": {
+      "description": "Not found"
+     }
+    }
+   }
+  },
   "/v1/lines": {
    "get": {
     "summary": "Paths in a small area (GeoJSON), cut at its borders",
@@ -170,6 +202,15 @@
       "in": "query",
       "required": false,
       "description": "comma-separated values of route=*: bus, tram, train, ...",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "scheme",
+      "in": "query",
+      "required": false,
+      "description": "comma-separated versions of the public transport scheme: v1, v2, unset",
       "schema": {
        "type": "string"
       }
@@ -266,6 +307,15 @@
       "in": "query",
       "required": false,
       "description": "comma-separated values of route=*: bus, tram, train, ...",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "scheme",
+      "in": "query",
+      "required": false,
+      "description": "comma-separated versions of the public transport scheme: v1, v2, unset",
       "schema": {
        "type": "string"
       }
@@ -385,6 +435,15 @@
       "in": "query",
       "required": false,
       "description": "comma-separated values of route=*: bus, tram, train, ...",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "scheme",
+      "in": "query",
+      "required": false,
+      "description": "comma-separated versions of the public transport scheme: v1, v2, unset",
       "schema": {
        "type": "string"
       }

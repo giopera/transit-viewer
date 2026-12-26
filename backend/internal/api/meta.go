@@ -86,7 +86,19 @@ func (s *Server) stats(w http.ResponseWriter, r *http.Request) {
 		fail(w, r, err)
 		return
 	}
-	writeJSON(w, r, 200, map[string]any{"generation": b.Generation, "matches": b.Matches, "health": b.Health, "issues": b.Issues, "modes": b.Modes})
+	schemes := map[string]int{}
+	rows, err := s.pool.Query(ctx, "SELECT scheme, count(*) FROM result WHERE scheme IS NOT NULL GROUP BY 1")
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
+	var scheme string
+	var n int
+	if _, err := pgx.ForEachRow(rows, []any{&scheme, &n}, func() error { schemes[scheme] = n; return nil }); err != nil {
+		fail(w, r, err)
+		return
+	}
+	writeJSON(w, r, 200, map[string]any{"generation": b.Generation, "matches": b.Matches, "health": b.Health, "issues": b.Issues, "modes": b.Modes, "schemes": schemes})
 }
 
 func (s *Server) status(w http.ResponseWriter, r *http.Request) {

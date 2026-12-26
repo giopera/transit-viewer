@@ -97,6 +97,12 @@ first, then the number of the line and the operator. The outcomes are:
 On 26 December 2026: 11,694 relations, 7,757 of them matched (3,241 `same`, 4,516 `differs`), 404 `osm_only`,
 3,533 `no_data`, and 6,460 lines of the timetables not found on OSM.
 
+### Scheme and route_master
+
+The legend filters by scheme: `v2` with `public_transport:version=2`, `v1` with version 1 or with
+`forward`/`backward` roles, `unset` for the rest. The "Route Master" button opens a view with all the relations
+of the `route_master` on the map, each in its colour.
+
 ## Converter from PTv1 to PTv2
 
 An old-scheme relation (both directions in one) that is complete and has no errors or warnings gets a
@@ -122,12 +128,13 @@ Read-only JSON with ETag caching and gzip. `GET /docs` has the OpenAPI page.
 | `GET /v1/routes?bbox=minLon,minLat,maxLon,maxLat` | Relations and missing lines as GeoJSON points (counts per cell when more than `limit`). |
 | `GET /v1/lines?bbox=...` | The same, with their paths. |
 | `GET /v1/routes/{id}` | Everything about one: `r<relation id>` or `f:<feed>:<line>`. |
+| `GET /v1/masters/{id}` | A `route_master` with its relations and their paths. |
 | `GET /v1/list` | A list to go through, the worst first. |
 | `GET /v1/changes.atom` | Atom feed of the new problems, for example only of one operator. |
 | `GET /v1/feeds` | Feeds, trust flags, last check, agreement with OSM. |
 | `GET /v1/stats`, `GET /v1/status` | Totals, state of the data. |
 
-Filters: `match`, `health`, `modes`, `issue`, `feed`, `operator`, `ref`, `bbox`.
+Filters: `match`, `health`, `modes`, `scheme` (`v1`, `v2`, `unset`), `issue`, `feed`, `operator`, `ref`, `bbox`.
 
 ## Running it (Docker)
 
