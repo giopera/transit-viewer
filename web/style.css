@@ -30,6 +30,21 @@
 .stops li.missing::before { background: var(--surface); box-shadow: inset 0 0 0 2.5px var(--c); }
 .stops small { display: block; color: var(--muted); font-size: 12px; }
 
+/* ---------- da PTv1 a PTv2: una vista a parte, con solo la relazione */
+.focused .panel, .focused .maplibregl-marker { display: none; }
+.popup [data-back] { margin-bottom: 10px; }
+#ptv2 { font-size: 13.5px; }
+#ptv2 > .more, #ptv2 > .small-note { margin-top: 8px; }
+.ptv2-warn { margin: 6px 0; padding: 8px 10px; border-left: 4px solid #e11d48; border-radius: 6px; background: var(--raised); }
+.trips { margin: 6px 0; padding: 0; list-style: none; }
+.trips li { margin: 6px 0; padding-left: 10px; border-left: 4px solid var(--c); overflow-wrap: anywhere; }
+.trips small { display: block; color: var(--muted); font-size: 12.5px; }
+.termini { margin: 10px 0; }
+.termini summary { cursor: pointer; }
+.termini label { display: block; margin: 6px 0; }
+.termini select { display: block; width: 100%; padding: 6px 8px; border: 1px solid var(--line); border-radius: 9px; background: var(--field); color: var(--fg); font: inherit; }
+#ptv2 ol { padding-left: 18px; }
+
 .choices { margin: 8px 0 0; padding: 0; list-style: none; }
 .choices button { display: flex; align-items: center; gap: 4px; width: 100%; padding: 7px 4px; border: 0; border-bottom: 1px solid var(--line); background: none; color: var(--fg); font: inherit; font-size: 13.5px; text-align: left; cursor: pointer; }
 .choices button:hover { background: var(--hover); }
