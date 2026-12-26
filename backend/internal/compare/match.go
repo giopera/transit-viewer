@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"math"
 	"slices"
+	"strings"
 
 	"github.com/giopera/transit-viewer/backend/internal/feeds"
 	"github.com/giopera/transit-viewer/backend/internal/geo"
@@ -146,6 +147,13 @@ func (s *Source) find(q *query) *candidate {
 			}
 		})
 	}
+	// Without a number to confirm it, the train of another company that calls at
+	// the same stations is another train. Buses are left out: there OSM often has
+	// the company that ran the line before. RFI owns the tracks and runs no trains.
+	stranger := func(op string) bool {
+		return group == "rail" && !s.Feed.Trust.LineRefs && op != "" && q.operator != "" && !strings.Contains(textx.Fold(q.operator), "rete ferroviaria") &&
+			!textx.SameCompany(op, q.operator) && !textx.SameCompany(s.Feed.Name, q.operator)
+	}
 	type rough struct {
 		p       int32
 		v       float64
@@ -153,7 +161,7 @@ func (s *Source) find(q *query) *candidate {
 	}
 	var list []rough
 	for p, v := range votes {
-		if v < 2 || !usable(p) {
+		if v < 2 || !usable(p) || stranger(s.Data.Lines[s.Data.Patterns[p].Line].Operator) {
 			continue
 		}
 		pt := &s.Data.Patterns[p]
