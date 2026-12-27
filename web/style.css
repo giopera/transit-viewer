@@ -13,6 +13,8 @@
 .issue-filter select { display: block; width: 100%; margin-top: 4px; padding: 7px 8px; border: 1px solid var(--line); border-radius: 10px; background: var(--field); color: var(--fg); font: inherit; font-size: 13.5px; font-weight: 400; }
 
 .lg-group { border-top: 1px solid var(--line); }
+.lg-group > .lg-title { margin: 0; }
+.lg-group .lg-scope { margin-left: auto; }
 .lg-group summary { display: flex; align-items: center; gap: 8px; padding: 9px 8px; color: var(--muted); font-size: 12.5px; font-weight: 600; cursor: pointer; }
 .lg-group summary::before { content: "›"; width: 8px; font-size: 16px; line-height: 1; transition: transform .15s; }
 .lg-group[open] summary::before { transform: rotate(90deg); }
@@ -58,6 +60,7 @@
 @media (min-width: 721px) {
   .focused .sheet { left: var(--gap); right: auto; }
   .focused .maplibregl-ctrl-top-right { right: 2px; }
+  .focused .maplibregl-ctrl-scale { margin-right: 10px; }
 }
 .popup [data-back] { margin-bottom: 10px; }
 #focus { font-size: 13.5px; }
