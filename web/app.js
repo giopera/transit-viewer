@@ -166,7 +166,7 @@
   function updateFiltered() {
     UI.setFiltered(!!issueEl.value || !ALL_KEYS.every((k) => enabled.has(k)), showAll);
   }
-  legendGroup("Confronto Con L'Orario", "m:", MATCH, (c, t) => UI.swatch(c, MARK[t]), { ring: "anello esterno", scope: "in Italia" });
+  legendGroup("Confronto Orario", "m:", MATCH, (c, t) => UI.swatch(c, MARK[t]), { ring: "anello esterno", scope: "in Italia" });
   legendGroup("Controllo Su OSM", "h:", CHECKS, (c, t) => UI.ring(c, RING[t]), { ring: "anello interno" });
   legendGroup("Schema Su OSM", "s:", SCHEMES, (c) => `<span class="swatch scheme">${c}</span>`, { open: false });
   legendGroup("Mezzo", "k:", MODES, (c, t, path) => `<svg class="icon kind" viewBox="0 0 24 24" aria-hidden="true"><path d="${path}"/></svg>`, { open: false });
