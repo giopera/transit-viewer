@@ -2,7 +2,7 @@
  "openapi": "3.1.0",
  "info": {
   "title": "Transit API",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Public transport relations of OpenStreetMap (ODbL) checked by themselves and compared with the timetables published by the Italian operators, through BusOne and the CCISS National Access Point. Read-only: nothing here edits OpenStreetMap. The timetables cannot be copied into OpenStreetMap unless their licence allows it."
  },
  "paths": {

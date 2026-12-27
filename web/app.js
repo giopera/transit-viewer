@@ -22,8 +22,11 @@
     ["feed_only", "#2563eb", "Solo Orario", "Linea dell'orario che non ha una relazione su OSM. Il tratto unisce le fermate"],
     ["no_data", "#cbd5e1", "Senza Confronto", "Nessun orario disponibile per questa linea: valgono solo i controlli su OSM"],
   ];
-  // Categorie che chiedono un intervento: in evidenza nella legenda.
-  const TO_DO = new Set(["differs", "osm_only", "feed_only", "warning", "error"]);
+  // Segni e anelli comuni ai siti (ui.js): non ci si affida solo al colore.
+  const MARK = { same: "near", differs: "differs", osm_only: "osm", feed_only: "missing" };
+  const RING = { ok: "ok", info: "ok", warning: "missing", error: "conflict", none: "none" };
+  const IN_EVIDENCE = new Set(["differs", "feed_only"]); // in grassetto nella legenda
+  const TO_DO = new Set(["differs", "osm_only", "warning", "error"]); // c'è da lavorare: pulsante colorato
   // Numero della linea: verde e arancione più scuri che sulla mappa, per leggere bene il testo bianco.
   const REF = { same: "#15803d", differs: "#c2410c", osm_only: "#64748b", feed_only: "#2563eb", no_data: "#cbd5e1" };
   const HEALTH = [
@@ -110,7 +113,7 @@
   const COLOR = Object.fromEntries([...MATCH, ...HEALTH].map(([t, c]) => [t, c]));
   const NAME = Object.fromEntries([...MATCH, ...HEALTH].map(([t, , n]) => [t, n]));
   const DESC = Object.fromEntries(MATCH.map(([t, , , d]) => [t, d]));
-  const NUM = new Intl.NumberFormat("it-IT");
+  const NUM = { format: UI.num }; // con il punto anche nelle migliaia
   const PCT = new Intl.NumberFormat("it-IT", { style: "percent", maximumFractionDigits: 1 });
   const DATE_FMT = new Intl.DateTimeFormat("it-IT", { dateStyle: "medium", timeStyle: "short", timeZone: "Europe/Rome" });
   const DAY_FMT = new Intl.DateTimeFormat("it-IT", { day: "numeric", month: "long", year: "numeric", timeZone: "Europe/Rome" });
@@ -131,22 +134,12 @@
   // ---------------------------------------------------------------- legenda
   const legendEl = document.getElementById("legend-items");
   const legendItems = {};
-  const openGroups = JSON.parse(localStorage.getItem("tv-groups") || '["m:"]'); // gli altri si aprono con un clic
-  function legendGroup(title, prefix, items, swatch) {
-    const group = document.createElement("details");
-    group.className = "lg-group";
-    group.open = openGroups.includes(prefix);
-    group.innerHTML = `<summary class="lg-title">${title}<span class="flag" hidden></span>${legendEl.children.length ? "" : '<span class="lg-scope">in Italia</span>'}</summary>`;
-    group.addEventListener("toggle", () => {
-      const list = [...legendEl.children].filter((g) => g.open).map((g) => g.dataset.prefix);
-      localStorage.setItem("tv-groups", JSON.stringify(list));
-    });
-    group.dataset.prefix = prefix;
-    legendEl.appendChild(group);
+  function legendGroup(title, prefix, items, swatch, options) {
+    const group = UI.legendGroup(title, { ...options, parent: legendEl });
     for (const [t, color, name, desc, symbol] of items) {
       const key = prefix + t;
       const btn = document.createElement("button");
-      btn.className = TO_DO.has(t) ? "lg-item act" : "lg-item";
+      btn.className = IN_EVIDENCE.has(t) ? "lg-item act" : "lg-item";
       btn.type = "button";
       btn.setAttribute("aria-pressed", String(enabled.has(key)));
       btn.innerHTML = `${swatch(color, t, symbol)}<span class="name">${name}</span><span class="lg-n"></span><span class="tip">${desc}</span>`;
@@ -158,7 +151,7 @@
         render(); // i filtri lavorano sui dati già scaricati: nessuna nuova richiesta
       });
       legendItems[key] = btn;
-      group.appendChild(btn);
+      group.append(btn);
     }
   }
   const issueEl = document.getElementById("issue");
@@ -172,13 +165,11 @@
   }
   function updateFiltered() {
     UI.setFiltered(!!issueEl.value || !ALL_KEYS.every((k) => enabled.has(k)), showAll);
-    for (const g of legendEl.children) // un punto sui gruppi con qualcosa di nascosto, anche da chiusi
-      g.querySelector(".flag").hidden = ALL_KEYS.every((k) => !k.startsWith(g.dataset.prefix) || enabled.has(k));
   }
-  legendGroup("Confronto Con L'Orario", "m:", MATCH, (c, t) => `<span class="swatch ${t}" style="--c:${c}"></span>`);
-  legendGroup("Controllo Su OSM", "h:", CHECKS, (c) => `<span class="swatch ring" style="border-color:${c}"></span>`);
-  legendGroup("Schema Su OSM", "s:", SCHEMES, (c) => `<span class="swatch scheme">${c}</span>`);
-  legendGroup("Mezzo", "k:", MODES, (c, t, path) => `<svg class="icon kind" viewBox="0 0 24 24" aria-hidden="true"><path d="${path}"/></svg>`);
+  legendGroup("Confronto Con L'Orario", "m:", MATCH, (c, t) => UI.swatch(c, MARK[t]), { ring: "anello esterno", scope: "in Italia" });
+  legendGroup("Controllo Su OSM", "h:", CHECKS, (c, t) => UI.ring(c, RING[t]), { ring: "anello interno" });
+  legendGroup("Schema Su OSM", "s:", SCHEMES, (c) => `<span class="swatch scheme">${c}</span>`, { open: false });
+  legendGroup("Mezzo", "k:", MODES, (c, t, path) => `<svg class="icon kind" viewBox="0 0 24 24" aria-hidden="true"><path d="${path}"/></svg>`, { open: false });
   updateFiltered();
 
   document.getElementById("atom").href = `${API}/v1/changes.atom`;
@@ -193,39 +184,32 @@
   const NO_DATA_EDGE = "#7b8a9e"; // il grigio chiaro da solo si perde sulla mappa
   const LINES_FROM = 11; // zoom da cui si vedono i percorsi
 
-  // Il simbolo "+" si ridà alla mappa a ogni cambio di stile (tema), che toglie le immagini.
-  map.on("styleimagemissing", (e) => {
-    if (e.id !== "own-plus" || map.hasImage(e.id)) return;
-    const c = Object.assign(document.createElement("canvas"), { width: 28, height: 28 }), g = c.getContext("2d");
-    g.fillStyle = "#fff";
-    g.fillRect(4, 11.5, 20, 5);
-    g.fillRect(11.5, 4, 5, 20);
-    map.addImage(e.id, g.getImageData(0, 0, 28, 28), { pixelRatio: 2 });
-  });
-  const lineColor = { "lines-none-edge": NO_DATA_EDGE, "lines-none": "#a9b5c4", lines: by("match", MATCH), "lines-feed": COLOR.feed_only };
+  const lineColor = { "lines-none-edge": NO_DATA_EDGE, "lines-none": "#a9b5c4", lines: COLOR.same, "lines-gone": COLOR.osm_only,
+    "lines-edge": "#7c2d12", "lines-differs": COLOR.differs, "lines-feed": COLOR.feed_only };
   const LINE_LAYERS = Object.keys(lineColor);
-  map.on("load", () => {
+  map.once("style.load", () => { // senza aspettare che la mappa di base sia tutta scaricata
     for (const id of ["lines", "routes", "sel-line", "sel-stops", "sel-issues"]) map.addSource(id, { type: "geojson", data: empty });
     const width = (a, b, c) => ["interpolate", ["linear"], ["zoom"], 11, a, 14, b, 18, c];
     const round = { "line-join": "round", "line-cap": "round" };
     // Linee opache: trasparenti, dove si sovrappongono darebbero colori che la legenda non ha. Sopra a
-    // tutte, e un po' più larghe, quelle con un problema; sotto, chiare e con un bordo, quelle senza confronto.
+    // tutte quelle con un problema, più larghe e con un bordo; sotto, chiare, quelle senza confronto.
+    for (const [id, match, w, dash] of [
+      ["lines-none-edge", "no_data", width(2.6, 4, 7)], ["lines-none", "no_data", width(1.2, 2.2, 4.6)],
+      ["lines", "same", width(1.4, 2.4, 4.5)], ["lines-gone", "osm_only", width(1.8, 3, 5), [4, 2]],
+      ["lines-edge", "differs", width(2.4, 4.4, 8)], ["lines-differs", "differs", width(1.6, 2.8, 5.4)],
+      ["lines-feed", "feed_only", width(1.2, 2, 3), [2, 2]]])
+      map.addLayer({ id, type: "line", source: "lines", filter: ["==", ["get", "match"], match], layout: dash ? { "line-join": "round" } : round,
+        paint: { "line-color": lineColor[id], "line-width": w, ...(dash && { "line-dasharray": dash }) } });
     const PRIORITY = ["match", ["get", "match"], "no_data", 0, "same", 1, "osm_only", 2, "feed_only", 3, 4];
-    const problem = (a, b) => ["match", ["get", "match"], "same", a, b];
-    for (const [id, w] of [["lines-none-edge", width(2.6, 4, 7)], ["lines-none", width(1.2, 2.2, 4.6)]])
-      map.addLayer({ id, type: "line", source: "lines", filter: ["==", ["get", "match"], "no_data"], layout: round, paint: { "line-color": lineColor[id], "line-width": w } });
-    map.addLayer({ id: "lines", type: "line", source: "lines", filter: ["!", ["in", ["get", "match"], ["literal", ["feed_only", "no_data"]]]],
-      layout: { ...round, "line-sort-key": PRIORITY },
-      paint: { "line-color": lineColor.lines, "line-width": width(problem(1.4, 1.8), problem(2.4, 3.2), problem(4.5, 6)) } });
-    map.addLayer({ id: "lines-feed", type: "line", source: "lines", filter: ["==", ["get", "match"], "feed_only"],
-      paint: { "line-color": lineColor["lines-feed"], "line-width": width(1.2, 2, 3), "line-dasharray": [2, 2] } });
     map.addLayer({ id: "routes", type: "circle", source: "routes", layout: { "circle-sort-key": ["+", PRIORITY, ["match", ["get", "health"], "error", 0.5, 0]] },
       paint: { "circle-radius": ["interpolate", ["linear"], ["zoom"], 8, 5, 13, 7, 17, 9], "circle-color": by("match", MATCH),
         "circle-stroke-width": ["match", ["get", "health"], ["error", "warning"], 3, 1.5],
         "circle-stroke-color": ["match", ["get", "health"], "error", COLOR.error, "warning", COLOR.warning, ["match", ["get", "match"], "no_data", NO_DATA_EDGE, "#fff"]] } });
-    // "+" nei punti che mancano su OSM: non si distinguono solo dal colore.
-    map.addLayer({ id: "routes-add", type: "symbol", source: "routes", filter: ["==", ["get", "match"], "feed_only"],
-      layout: { "icon-image": "own-plus", "icon-size": ["interpolate", ["linear"], ["zoom"], 8, 0.5, 13, 0.7, 17, 0.9], "icon-allow-overlap": true, "icon-ignore-placement": true } });
+    const size = ["interpolate", ["linear"], ["zoom"], 8, 0.5, 13, 0.7, 17, 0.9], over = { "icon-allow-overlap": true, "icon-ignore-placement": true };
+    map.addLayer({ id: "routes-mark", type: "symbol", source: "routes", filter: ["!=", ["get", "match"], "no_data"],
+      layout: { "icon-image": ["match", ["get", "match"], ...Object.entries(MARK).flatMap(([t, m]) => [t, `mark-${m}`]), ""], "icon-size": size, ...over } });
+    map.addLayer({ id: "routes-ring", type: "symbol", source: "routes", filter: ["in", ["get", "health"], ["literal", ["warning", "error"]]],
+      layout: { "icon-image": ["match", ["get", "health"], "error", "ring-conflict", "ring-missing"], "icon-size": size, ...over } });
     // Relazione scelta: percorso, fermate e punti con un problema.
     map.addLayer({ id: "sel-casing", type: "line", source: "sel-line", layout: { "line-join": "round", "line-cap": "round" },
       paint: { "line-color": "#fff", "line-width": width(8, 10, 14), "line-opacity": 0.9, "line-offset": ["coalesce", ["get", "offset"], 0] } });
@@ -259,8 +243,7 @@
       if (found.size === 1) openRoute([...found.keys()][0], e.lngLat);
       else if (found.size) choose([...found.values()], e.lngLat);
     });
-    map.on("moveend", update);
-    update();
+    render();
     const wanted = params.get("r");
     if (/^\d+$/.test(wanted || "")) openRoute("r" + wanted, null);
     else if (/^f:/.test(wanted || "")) openRoute(wanted, null);
@@ -312,10 +295,10 @@
       generation = data.generation;
       cache.set(key, { clustered: !!data.clustered, features: data.features });
       while (cache.size > CACHE_MAX) cache.delete(cache.keys().next().value);
-      UI.notice("");
+      UI.dataError(null);
     } catch (err) {
       console.error(key, err);
-      UI.notice(UI.errorText(err), "Riprova", update);
+      UI.dataError(err, update);
     } finally {
       pending.delete(key);
     }
@@ -358,9 +341,9 @@
   // ---------------------------------------------------------------- disegno
   const markers = new Map(); // chiave aggregato -> marker HTML
   let hoverPopup = null;
+  let inView = { points: [], paths: [], clusters: 0 }; // quello che si vede, per l'elenco
 
   function render() {
-    if (!map.getSource("routes")) return;
     const withLines = map.getZoom() >= LINES_FROM;
     const seen = new Set(), used = new Set(), points = [], clusters = [];
     for (const [z, x, y] of visibleTiles()) {
@@ -376,10 +359,30 @@
         points.push(UI.withPoint(f));
       }
     }
+    renderClusters(clusters); // non aspettano la mappa di base
+    if (markers.size) UI.drawn();
+    const paths = withLines && lineTiles ? lineTiles.features().filter((f) => passes(f.properties.match, f.properties.health, f.properties.mode, f.properties.scheme)) : [];
+    inView = { points, paths, clusters: markers.size };
+    UI.refreshObjects();
+    if (!map.getSource("routes")) return;
     map.getSource("routes").setData(fc(points));
-    map.getSource("lines").setData(withLines && lineTiles ? fc(lineTiles.features().filter((f) => passes(f.properties.match, f.properties.health, f.properties.mode, f.properties.scheme))) : empty);
-    renderClusters(clusters);
+    map.getSource("lines").setData(fc(paths));
+    if (points.length || paths.length) UI.drawn();
   }
+
+  // Elenco delle linee nella vista: la stessa cosa della mappa, per chi usa la tastiera o un lettore di schermo.
+  function objectRows() {
+    const b = map.getBounds(), [w, so, e, n] = [b.getWest(), b.getSouth(), b.getEast(), b.getNorth()], found = new Map();
+    const crosses = ([x1, y1], [x2, y2]) => Math.max(x1, x2) >= w && Math.min(x1, x2) <= e && Math.max(y1, y2) >= so && Math.min(y1, y2) <= n;
+    for (const { properties: p, geometry: g } of inView.paths) {
+      if (!found.has(p.id) && (g.type === "LineString" ? [g.coordinates] : g.coordinates).some((l) => l.some((c, i) => i && crosses(l[i - 1], c)))) found.set(p.id, p);
+    }
+    for (const { properties: p } of inView.points) if (crosses([p.lon, p.lat], [p.lon, p.lat])) found.set(p.id, p);
+    if (!found.size && inView.clusters) return "Avvicinati per vedere le singole linee";
+    return [...found.values()].sort((a, c) => !a.ref - !c.ref || a.ref.localeCompare(c.ref, "it", { numeric: true }) || a.name.localeCompare(c.name)).map((p) => ({
+      id: p.id, title: shortName(p), before: refHTML(p), sub: `${MODE_NAME[p.mode] || p.mode} · ${outcome(p)}`, color: COLOR[p.match], mark: MARK[p.match] }));
+  }
+  UI.setObjects({ title: "Linee nella vista", rows: objectRows, open: (row) => openRoute(row.id, null, null, true) });
 
   const MIN_SPACING = 110; // distanza minima in px tra i centri di due aggregati
   const pieRadius = (total) => Math.round(21 + 7 * Math.log10(total + 1));
@@ -428,13 +431,15 @@
         if (!e.detail) map.getCanvas().focus(); // da tastiera: ingrandendo il pulsante sparisce
         map.easeTo({ center, zoom: Math.min(map.getZoom() + 2, 16) });
       });
-      el.addEventListener("pointerenter", (e) => {
-        if (e.pointerType !== "mouse" || !HOVER.matches) return; // al tocco: solo ingrandimento
+      const showDetails = () => {
         hoverPopup?.remove();
-        hoverPopup = new maplibregl.Popup({ closeButton: false, offset: el.offsetWidth / 2 + 4, className: "pie-popup" })
+        hoverPopup = new maplibregl.Popup({ closeButton: false, focusAfterOpen: false, offset: el.offsetWidth / 2 + 4, className: "pie-popup" })
           .setLngLat(center).setHTML(pieDetails(c)).addTo(map);
-      });
-      el.addEventListener("pointerleave", () => { hoverPopup?.remove(); hoverPopup = null; });
+      }, hideDetails = () => { hoverPopup?.remove(); hoverPopup = null; };
+      el.addEventListener("pointerenter", (e) => { if (e.pointerType === "mouse" && HOVER.matches) showDetails(); }); // al tocco: solo ingrandimento
+      el.addEventListener("pointerleave", hideDetails);
+      el.addEventListener("focus", () => { if (el.matches(":focus-visible")) showDetails(); });
+      el.addEventListener("blur", hideDetails);
       markers.set(sig, new maplibregl.Marker({ element: el }).setLngLat(center).addTo(map));
       el.setAttribute("aria-label", el.dataset.label); // dopo addTo, che ci scrive "Map marker"
     }
@@ -469,9 +474,10 @@
   }
   function pieDetails({ counts, health, total }) {
     const row = (sw, name, n) => `<tr><td>${sw}${name}</td><td class="n">${PCT.format(n / total)}</td><td class="n">${NUM.format(n)}</td></tr>`;
-    const m = MATCH.filter(([t]) => counts[t]).map(([t, , n]) => row(`<span class="sw" style="background:${COLOR[t]}"></span>`, n, counts[t])).join("");
-    const h = HEALTH.filter(([t]) => health[t]).map(([t, , n]) => row(`<span class="sw ring" style="border-color:${pieHealth(t)}"></span>`, n, health[t])).join("");
-    return `<div class="pie-details"><b>${plural(total, "linea", "linee")}</b><table>${m}<tr class="sep"><td colspan="3"></td></tr>${h}</table>
+    const m = MATCH.filter(([t]) => counts[t]).map(([t, , n]) => row(UI.swatch(COLOR[t], MARK[t]), n, counts[t])).join("");
+    const h = HEALTH.filter(([t]) => health[t]).map(([t, , n]) => row(UI.ring(pieHealth(t), RING[t]), n, health[t])).join("");
+    const head = (text) => `<tr class="ring-name"><td colspan="3">${text}</td></tr>`;
+    return `<div class="pie-details"><b>${plural(total, "linea", "linee")}</b><table>${head("Anello esterno: confronto con l'orario")}${m}${head("Anello interno: controllo su OSM")}${h}</table>
       <div class="hint">Clic per ingrandire</div></div>`;
   }
 
@@ -500,24 +506,40 @@
     focused = on;
     document.body.classList.toggle("focused", on);
     if (on) hoverPopup?.remove();
-    for (const id of [...LINE_LAYERS, "routes", "routes-add"]) map.setLayoutProperty(id, "visibility", on ? "none" : "visible");
+    for (const id of [...LINE_LAYERS, "routes", "routes-mark", "routes-ring"]) map.setLayoutProperty(id, "visibility", on ? "none" : "visible");
   }
   // Lo spazio libero accanto alla scheda: a destra sul computer, in basso sul telefono.
-  const room = () => (innerWidth > 720 ? { top: 60, bottom: 60, left: focused ? 480 : 60, right: focused ? 90 : 480 } : { top: 90, bottom: innerHeight * 0.62, left: 40, right: 60 });
+  const room = () => (!UI.MOBILE.matches ? { top: 60, bottom: 60, left: focused ? 480 : 60, right: focused ? 90 : 480 } : { top: 90, bottom: innerHeight * 0.62, left: 40, right: 60 });
   function showPlaces(at) {
     map.getSource("sel-issues").setData(fc(at.map((c) => ({ type: "Feature", properties: {}, geometry: { type: "Point", coordinates: c } }))));
     const b = at.reduce((x, c) => x.extend(c), new maplibregl.LngLatBounds(at[0], at[0]));
     map.fitBounds(b, { maxZoom: 17, duration: 600, padding: room() });
   }
 
-  const title = (d) => `${d.ref ? `<span class="ref" style="--c:${REF[d.match]};--on:${UI.textOn(REF[d.match])}">${esc(d.ref)}</span>` : ""}${esc(d.name || (d.ref ? MODE_NAME[d.mode] : "Linea senza nome"))}`;
+  const refHTML = (d) => (d.ref ? `<span class="ref" style="--c:${REF[d.match]};--on:${UI.textOn(REF[d.match])}">${esc(d.ref)}</span>` : "");
+  const title = (d) => `${refHTML(d)}${esc(d.name || (d.ref ? MODE_NAME[d.mode] : "Linea senza nome"))}`;
 
-  // Più linee nello stesso punto: si sceglie da un elenco.
+  // Il risultato in parole: confronto e, se c'è un problema, controllo.
+  const outcome = (p) => [NAME[p.match], ["warning", "error"].includes(p.health) && NAME[p.health]].filter(Boolean).join(" · ");
+  // Il nome senza "Bus 78:" davanti, quando il numero è già scritto accanto.
+  const shortName = (p) => {
+    const at = p.ref ? p.name.toLowerCase().indexOf(p.ref.toLowerCase()) : -1;
+    return (at >= 0 && at < 25 && p.name.slice(at + p.ref.length).replace(/^[\s:–-]+/, "").replace(/^\(([^()]*)\)$/, "$1")) || p.name || MODE_NAME[p.mode] || "Linea senza nome";
+  };
+  // Più linee nello stesso punto: una riga per linea, che si apre sulle sue direzioni.
   function choose(list, lngLat) {
-    const popup = UI.openDetails(lngLat);
-    list.sort((a, b) => a.ref.localeCompare(b.ref, "it", { numeric: true }) || a.name.localeCompare(b.name));
-    popup.setHTML(`<div class="popup"><h3>${plural(list.length, "linea passa", "linee passano")} di qui</h3>
-      <ul class="choices">${list.map((d) => `<li><button type="button" data-id="${esc(d.id)}">${title(d)}</button></li>`).join("")}</ul></div>`);
+    const popup = UI.openDetails(lngLat), lines = new Map();
+    for (const p of list) {
+      const key = p.ref && p.match !== "feed_only" ? `${p.mode}|${p.ref}|${p.operator}`.toLowerCase() : p.id;
+      if (!lines.has(key)) lines.set(key, []);
+      lines.get(key).push(p);
+    }
+    const groups = [...lines.values()].sort(([a], [b]) => a.ref.localeCompare(b.ref, "it", { numeric: true }) || a.name.localeCompare(b.name));
+    const row = (p, badge) => `<button type="button" data-id="${esc(p.id)}">${badge ? refHTML(p) : ""}<span class="tx">${esc(shortName(p))}<small>${outcome(p)}</small></span></button>`;
+    popup.setHTML(`<div class="popup"><h2>${plural(groups.length, "linea passa", "linee passano")} di qui</h2>
+      <ul class="choices">${groups.map((l) => (l.length === 1 ? `<li>${row(l[0], true)}</li>`
+        : `<li><details${groups.length < 4 ? " open" : ""}><summary>${refHTML(l.find((p) => p.match === "differs") || l[0])}<span class="tx">${MODE_NAME[l[0].mode] || ""}${l[0].operator ? ` ${esc(l[0].operator)}` : ""}, ${l.length} percorsi
+          <small>${[...new Set(l.map((p) => NAME[p.match]))].join(", ")}</small></span></summary>${l.map((p) => row(p)).join("")}</details></li>`)).join("")}</ul></div>`);
     document.querySelectorAll("#sheet-body [data-id]").forEach((b) => b.addEventListener("click", () => openRoute(b.dataset.id, lngLat)));
   }
 
@@ -564,6 +586,7 @@
     const t = d.tags || {}, count = { ok: 0, missing: 0, extra: 0, none: 0 };
     d.stops.forEach((s) => count[s.s]++);
     const summary = d.match === "feed_only" ? NUM.format(count.missing)
+      : d.match !== "osm_only" && !count.ok && !count.extra && !count.none ? `nessuna nella relazione, ${NUM.format(count.missing)} nell'orario`
       : count.none ? NUM.format(count.none)
       : [plural(count.ok, "in comune", "in comune"), count.missing && plural(count.missing, "mancante", "mancanti"), count.extra && `${NUM.format(count.extra)} in più`].filter(Boolean).join(", ");
     const row = ([i, n]) => {
@@ -575,15 +598,17 @@
     const all = d.issues.map((i, n) => [i, n]), main = all.filter(([i]) => i.level !== "info"), minor = all.filter(([i]) => i.level === "info");
     const facts = [t.from && t.to && `${t.from} → ${t.to}`, d.operator].filter(Boolean).map(esc).join(" · ");
     const l = d.line, f = d.feed, colour = l?.colour && /^#[0-9A-F]{6}$/i.test(l.colour) ? l.colour : null;
+    // Con una fermata o nessuna la linea si riconosce dal percorso.
+    const byPath = f && d.line && d.match !== "feed_only" && !count.ok && !count.extra ? '<div class="muted">Linea riconosciuta dal numero e dal percorso: la relazione non ha fermate da confrontare.</div>' : "";
     const partial = f && !f.trust.sequences && d.match === "same" ? '<div class="muted">Per questa fonte le fermate servite non sono affidabili: il confronto si limita a riconoscere la linea.</div>' : "";
     return `<div class="popup">
-      <h3>${title(d)}<span class="h-sub">${MODE_NAME[d.mode] || esc(d.mode)}${facts ? ` · ${facts}` : ""}</span></h3>
+      <h2>${title(d)}<span class="h-sub">${MODE_NAME[d.mode] || esc(d.mode)}${facts ? ` · ${facts}` : ""}</span></h2>
       <div class="badges">${UI.badge(NAME[d.match], COLOR[d.match], DESC[d.match])}
         ${d.osm ? `<span class="badge health" style="--c:${COLOR[d.health]}">${NAME[d.health]}</span>` : ""}
         ${SCHEME_NAME[d.scheme] ? `<span class="badge health" style="--c:var(--line)">${SCHEME_NAME[d.scheme]}</span>` : ""}</div>
       ${d.osm ? `<div class="editors">${convertible(d) ? '<button type="button" class="ed primary" data-convert>Converti in PTv2</button>'
-        : fixable(d) ? '<button type="button" class="ed primary" data-fix>Correggi</button>' : ""}
-        <a class="ed${convertible(d) || fixable(d) ? "" : " primary"}" href="${idURL(d.osm.id)}" target="_blank" rel="noopener">Modifica in iD</a>
+        : fixable(d) ? `<button type="button" class="ed primary" data-fix>${fixLabel(d)}</button>` : ""}
+        <a class="ed${convertible(d) || fixable(d) || !(TO_DO.has(d.match) || TO_DO.has(d.health)) ? "" : " primary"}" href="${idURL(d.osm.id)}" target="_blank" rel="noopener">Modifica in iD</a>
         <button type="button" class="ed" id="josm">Apri in JOSM</button></div>
         <div class="links"><a href="${esc(d.osm.url)}" target="_blank" rel="noopener">Relazione ${d.osm.id}</a>${(d.masters || []).map((m) =>
           `<button type="button" data-master="${m}">Route Master${d.masters.length > 1 ? ` ${m}` : ""}</button>`).join("")}</div>` : ""}
@@ -595,7 +620,7 @@
       ${f ? `<details${d.match === "feed_only" ? " open" : ""}><summary>${d.match === "osm_only" ? "Orario in cui manca" : "Orario"}: ${esc(f.name)}</summary>
         <div>${colour ? `<span class="ref" style="--c:${colour};--on:${UI.textOn(colour)}">${esc(l.ref || " ")}</span>` : l?.ref ? `<b>${esc(l.ref)}</b> ` : ""}${esc(l?.name || "")}</div>
         <div class="muted">${[l?.headsign && `Destinazione ${l.headsign}`, l?.trips > 0 && plural(l.trips, "corsa prevista", "corse previste"), l?.variants > 1 && `${l.variants} percorsi diversi`].filter(Boolean).map(esc).join(" · ")}</div>
-        ${flagsHTML(f.trust)}${partial}${f.note ? `<div class="small-note muted">${esc(f.note)}</div>` : ""}
+        ${flagsHTML(f.trust)}${byPath}${partial}${f.note ? `<div class="small-note muted">${esc(f.note)}</div>` : ""}
         <div class="small-note muted">Non copiare l'orario in OSM: verifica sul posto o su una fonte ammessa.</div>
         <div class="links"><a href="${esc(f.page)}" target="_blank" rel="noopener">Fonte (${f.source === "nap" ? "CCISS" : "BusOne"})</a></div></details>` : ""}
     </div>`;
@@ -606,8 +631,16 @@
   const has = (d, code) => d.issues.some((i) => i.code === code);
   const convertible = (d) => !!d.osm && (d.scheme === "v1" || has(d, "old_scheme")) && ["ok", "info"].includes(d.health) && !has(d, "outside") && !has(d, "fixme");
   // Correzioni semplici (fix.js): si prova se c'è almeno un problema di quel tipo.
-  const fixable = (d) => !!d.osm && !has(d, "old_scheme") && d.issues.some((i) => window.FIX.CODES.includes(i.code)
-    && (i.code !== "no_from_to" || !["gap", "no_ways", "no_stops", "unsorted"].some((c) => has(d, c))));
+  const fixes = (d) => (i) => window.FIX.CODES.includes(i.code) && (i.code !== "no_from_to" || !["gap", "no_ways", "no_stops", "unsorted"].some((c) => has(d, c)));
+  const fixable = (d) => !!d.osm && !has(d, "old_scheme") && d.issues.some(fixes(d));
+  // Il pulsante dice che cosa si prova a correggere: non tutto si sistema in automatico.
+  const FIX_NAME = { unsorted: "l'ordine delle strade", spur: "l'ordine delle strade", path_reversed: "il verso del percorso", stop_order: "l'ordine delle fermate",
+    direction_roles: "i ruoli", bad_colour: "il colore", from_to_swapped: "partenza e arrivo", no_from_to: "partenza e arrivo" };
+  function fixLabel(d) {
+    const todo = d.issues.filter(fixes(d));
+    if (todo.length > 1) return `Prova a correggere ${todo.length} problemi su ${d.issues.length}`;
+    return todo[0].code === "bad_role" ? `Correggi ${plural(todo[0].n, "ruolo", "ruoli")}` : `Prova a correggere ${FIX_NAME[todo[0].code]}`;
+  }
   const TRIP_COLOR = ["#2563eb", "#ea580c", "#16a34a", "#c026d3", "#0891b2", "#ca8a04", "#e11d48", "#7c3aed"];
 
   let opener = ""; // il pulsante che ha aperto la vista a parte
@@ -616,7 +649,7 @@
     opener = button;
     focusOn(true);
     sheet.innerHTML = `<div class="popup"><button type="button" class="ed" data-back>← Torna alla relazione</button>
-      <h3>${title(d)}<span class="h-sub">${subtitle}</span></h3><div id="focus"></div></div>`;
+      <h2>${title(d)}<span class="h-sub">${subtitle}</span></h2><div id="focus"></div></div>`;
     sheet.scrollTop = 0;
     sheet.querySelector("[data-back]").addEventListener("click", closeFocus);
     sheet.querySelector("[data-back]").focus({ preventScroll: true });
@@ -658,7 +691,7 @@
           <small>${[r.length && metres(r.length), NAME[r.health], r.id === d.id && "questa"].filter(Boolean).map(esc).join(" · ")}</small></button>
         <button type="button" class="more" data-open="${esc(r.id)}">Apri</button></li>`
         : `<li style="--c:var(--line)"><a href="https://www.openstreetmap.org/relation/${r.relation}" target="_blank" rel="noopener">Relazione ${r.relation}</a><small>Non è nei dati del sito: fuori dall'Italia, o non è una linea</small></li>`)).join("")}</ul>
-      <div class="editors"><a class="ed primary" href="${idURL(id)}" target="_blank" rel="noopener">Modifica in iD</a><button type="button" class="ed" data-josm>Apri in JOSM</button>${osm}</div>`;
+      <div class="editors"><a class="ed" href="${idURL(id)}" target="_blank" rel="noopener">Modifica in iD</a><button type="button" class="ed" data-josm>Apri in JOSM</button>${osm}</div>`;
     const drawn = m.routes.map((r, n) => ({ r, n })).filter(({ r }) => r.geometry);
     const draw = (list) => {
       map.getSource("sel-line").setData(fc(list.map(({ r, n }) => ({ type: "Feature", properties: { color: color(n), offset: list.length > 1 ? 3 : 0 }, geometry: r.geometry }))));
@@ -679,7 +712,7 @@
 
   const CHANGED = "<div>La relazione è cambiata su OSM dopo l'ultimo controllo. Riprova fra un'ora, quando il sito l'avrà controllata di nuovo.</div>";
   async function convert(d, box, loaded, choice = {}) { // choice: { termini, single } scelti a mano
-    const C = window.PTV2, wait = (text) => { box.innerHTML = `<div class="muted" role="status">${text}</div>`; };
+    const C = window.PTV2, wait = (text) => { box.innerHTML = `<div class="muted">${text}</div>`; UI.say(text); };
     const here = () => box.isConnected; // intanto si può tornare indietro o chiudere
     try {
       wait("Scarico la relazione da OpenStreetMap…");
@@ -691,7 +724,9 @@
       }
       wait("Cerco il percorso delle due direzioni…");
       const r = await C.convert(loaded.data, { masters: loaded.masters, fetchRoads: C.fetchRoads, ...choice });
-      if (here()) showConversion(d, box, loaded, r, choice);
+      if (!here()) return;
+      showConversion(d, box, loaded, r, choice);
+      UI.say(r.warnings.length ? `Conversione pronta, ${plural(r.warnings.length, "avviso", "avvisi")}` : "Conversione pronta");
     } catch (err) {
       if (!here()) return;
       box.innerHTML = err instanceof C.Refusal ? `<div>Non si può convertire in automatico. ${esc(err.message)}</div>`
@@ -751,16 +786,17 @@
   // ---------------------------------------------------------------- correzioni semplici (fix.js)
   async function openFix(d) {
     const box = openFocus(d, "Correzioni", "[data-fix]");
-    box.innerHTML = '<div class="muted" role="status">Scarico la relazione da OpenStreetMap…</div>';
+    box.innerHTML = '<div class="muted">Scarico la relazione da OpenStreetMap…</div>';
     try {
       const { data } = await window.PTV2.load(d.osm.id);
       if (!box.isConnected) return; // intanto si può tornare indietro o chiudere
       if (data.relation.version !== d.osm.version) { box.innerHTML = CHANGED; return; }
-      const r = window.FIX.fix(data), left = r.left.map((x) => `<li style="--c:${COLOR.warning}"><span class="lv"></span><span class="tx">${esc(x)}</span></li>`).join("");
+      const r = window.FIX.fix(data), rest = d.issues.filter((i) => i.level !== "info" && !r.codes.includes(i.code)).map((i) => (ISSUES[i.code] || [i.code])[0]), left = r.left.map((x) => `<li style="--c:${COLOR.warning}"><span class="lv"></span><span class="tx">${esc(x)}</span></li>`).join("");
       box.innerHTML = r.changes.length ? `<ul class="issues">${r.changes.map((x) => `<li style="--c:${COLOR.same}"><span class="lv"></span><span class="tx">${esc(x)}</span></li>`).join("")}${left}</ul>
         <div class="editors"><button type="button" class="ed primary" data-osc>Scarica .osc</button></div>
-        <div class="small-note muted">Gli altri problemi della relazione restano da sistemare a mano.</div>${howTo}`
+        ${rest.length ? `<div class="small-note"><b>Resta da sistemare a mano:</b> ${esc(rest.join(", "))}.</div>` : ""}${howTo}`
         : `<div>Qui non c'è niente che si possa correggere in automatico.</div>${left ? `<ul class="issues">${left}</ul>` : ""}`;
+      UI.say(r.changes.length ? plural(r.changes.length, "correzione pronta", "correzioni pronte") : "Niente da correggere in automatico");
       if (!r.changes.length) return;
       map.getSource("sel-line").setData(fc([{ type: "Feature", properties: { color: TRIP_COLOR[0] }, geometry: { type: "MultiLineString", coordinates: r.lines } }]));
       fitPoints(r.lines.flat());
@@ -848,6 +884,8 @@
       issueEl.value = chosen;
     } catch (err) { /* i totali sono facoltativi */ }
   }
+  map.on("moveend", update);
+  update();
   loadStatus();
   loadStats();
   setInterval(() => { loadStatus(); loadStats(); }, 5 * 60 * 1000);

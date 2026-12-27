@@ -392,13 +392,6 @@ func (w *work) similar(s *Source, x *feeds.Pattern, siblings []int32, covered ma
 func (w *work) compareStops(c *candidate, trust feeds.Trust, siblings []int32, add func(check.Issue)) {
 	d, row := c.src.Data, w.row
 	pt := &d.Patterns[c.pattern]
-	if len(w.seq) < 2 { // matched along the path: nothing to compare, but show the stops
-		for _, x := range pt.Stops {
-			s := &d.Stops[x]
-			row.Stops = append(row.Stops, StopRow{State: "missing", Feed: s.Name, FeedAt: coord(s.Point)})
-		}
-		return
-	}
 	radius := c.src.radius(row.Mode)
 	missing := check.Issue{Code: "stops_missing", Level: check.Warning}
 	extra := check.Issue{Code: "stops_extra", Level: check.Warning}

@@ -104,6 +104,32 @@ func TestMissingStop(t *testing.T) {
 	}
 }
 
+// A relation found by its path, with one stop or none, does not agree with a timetable that has six.
+func TestNoStops(t *testing.T) {
+	for _, stops := range [][]int{{}, {2}} {
+		d := mapData()
+		relation(1, "7", d, append([]int{0}, stops...)...).Members = nil
+		r := d.Routes[0]
+		for _, n := range stops {
+			r.Members = append(r.Members, osm.Member{Type: 'n', ID: int64(n + 1), Role: "platform"})
+		}
+		r.Members = append(r.Members, osm.Member{Type: 'w', ID: 1})
+		x, _ := run(d, allTrue())
+		if x.Line == nil || x.Line.Ref != "7" || x.Match != Differs || !has(x, "stops_missing") || has(x, "stops_extra") {
+			t.Fatalf("%d stops: %s %+v %+v", len(stops), x.Match, x.Line, x.Issues)
+		}
+		ok := 0
+		for _, s := range x.Stops {
+			if s.State == "ok" {
+				ok++
+			}
+		}
+		if ok != len(stops) || len(x.Stops) != len(names) {
+			t.Errorf("%d stops: %+v", len(stops), x.Stops)
+		}
+	}
+}
+
 func TestNames(t *testing.T) {
 	d := mapData()
 	d.Nodes[3].Tags["name"] = "Largo Garibaldi"
