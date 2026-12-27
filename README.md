@@ -103,6 +103,19 @@ The legend filters by scheme: `v2` with `public_transport:version=2`, `v1` with 
 `forward`/`backward` roles, `unset` for the rest. The "Route Master" button opens a view with all the relations
 of the `route_master` on the map, each in its colour.
 
+## Simple corrections
+
+"Correggi" opens a view that prepares an `.osc` file with what can be corrected without a choice
+(`web/fix.js`, in the browser, with current OSM data only):
+
+- ways out of order, when they form one path without branches; paths listed backwards; roads travelled back and
+  forth but listed once;
+- stops out of order along the path (only those move), missing or wrong roles;
+- `colour` without `#`, `from` and `to` swapped, or missing when the first and last stop have a name.
+
+A correction is kept only if the result has fewer problems. The rest is left to the mapper. Relations with both
+directions in one are for the converter.
+
 ## Converter from PTv1 to PTv2
 
 A PTv1 relation (version 1 in the tag, or `forward`/`backward` roles) that is complete and has no errors or warnings gets a
