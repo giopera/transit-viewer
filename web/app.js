@@ -167,7 +167,7 @@
     UI.setFiltered(!!issueEl.value || !ALL_KEYS.every((k) => enabled.has(k)), showAll);
   }
   legendGroup("Confronto Con L'Orario", "m:", MATCH, (c, t) => UI.swatch(c, MARK[t]), { ring: "anello esterno", scope: "in Italia" });
-  legendGroup("Controllo Su OSM", "h:", CHECKS, (c, t) => UI.ring(c, RING[t]), { ring: "anello interno", open: false });
+  legendGroup("Controllo Su OSM", "h:", CHECKS, (c, t) => UI.ring(c, RING[t]), { ring: "anello interno" });
   legendGroup("Schema Su OSM", "s:", SCHEMES, (c) => `<span class="swatch scheme">${c}</span>`, { open: false });
   legendGroup("Mezzo", "k:", MODES, (c, t, path) => `<svg class="icon kind" viewBox="0 0 24 24" aria-hidden="true"><path d="${path}"/></svg>`, { open: false });
   updateFiltered();
@@ -524,7 +524,7 @@
   // Il nome senza "Bus 78:" davanti, quando il numero è già scritto accanto.
   const shortName = (p) => {
     const at = p.ref ? p.name.toLowerCase().indexOf(p.ref.toLowerCase()) : -1;
-    return (at >= 0 && at < 25 && p.name.slice(at + p.ref.length).replace(/^[\s:–-]+/, "")) || p.name || MODE_NAME[p.mode] || "Linea senza nome";
+    return (at >= 0 && at < 25 && p.name.slice(at + p.ref.length).replace(/^[\s:–-]+/, "").replace(/^\(([^()]*)\)$/, "$1")) || p.name || MODE_NAME[p.mode] || "Linea senza nome";
   };
   // Più linee nello stesso punto: una riga per linea, che si apre sulle sue direzioni.
   function choose(list, lngLat) {
