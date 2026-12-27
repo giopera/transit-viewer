@@ -18,10 +18,14 @@
   const MATCH = [
     ["same", "#16a34a", "Corrisponde", "La linea è nell'orario dell'operatore, senza differenze importanti"],
     ["differs", "#ea580c", "Diversa", "La linea è nell'orario, ma le fermate, il numero o il percorso non coincidono"],
-    ["osm_only", "#7c3aed", "Solo OSM", "L'operatore pubblica tutte le sue linee e questa non c'è: forse è stata soppressa"],
+    ["osm_only", "#64748b", "Solo OSM", "L'operatore pubblica tutte le sue linee e questa non c'è: forse è stata soppressa"],
     ["feed_only", "#2563eb", "Solo Orario", "Linea dell'orario che non ha una relazione su OSM. Il tratto unisce le fermate"],
-    ["no_data", "#94a3b8", "Senza Confronto", "Nessun orario disponibile per questa linea: valgono solo i controlli su OSM"],
+    ["no_data", "#cbd5e1", "Senza Confronto", "Nessun orario disponibile per questa linea: valgono solo i controlli su OSM"],
   ];
+  // Categorie che chiedono un intervento: in evidenza nella legenda.
+  const TO_DO = new Set(["differs", "osm_only", "feed_only", "warning", "error"]);
+  // Numero della linea: verde e arancione più scuri che sulla mappa, per leggere bene il testo bianco.
+  const REF = { same: "#15803d", differs: "#c2410c", osm_only: "#64748b", feed_only: "#2563eb", no_data: "#cbd5e1" };
   const HEALTH = [
     ["ok", "#4ade80", "Nessun Problema", "Percorso continuo, fermate e tag a posto"],
     ["info", "#38bdf8", "Da Migliorare", "Dettagli: tag facoltativi mancanti, ruoli, vecchio schema"],
@@ -29,14 +33,14 @@
     ["error", "#e11d48", "Rotta", "Percorso interrotto o relazione vuota"],
     ["none", "#cbd5e1", "Non Su OSM", "Linea che esiste solo nell'orario"],
   ];
-  // Mezzi: più valori di route=* sotto la stessa voce.
+  // Mezzi: più valori di route=* sotto la stessa voce. In fondo, il simbolo della legenda.
   const MODES = [
-    ["bus", ["bus", "trolleybus", "share_taxi"], "Autobus", "Autobus, filobus e taxi collettivi"],
-    ["tram", ["tram"], "Tram", "Tranvie urbane ed extraurbane"],
-    ["metro", ["subway", "light_rail", "monorail"], "Metropolitana", "Metropolitane, metro leggere e monorotaie"],
-    ["train", ["train"], "Treno", "Servizi ferroviari"],
-    ["ferry", ["ferry"], "Traghetto", "Traghetti, vaporetti e battelli"],
-    ["funicular", ["funicular"], "Funicolare", "Funicolari e ascensori inclinati"],
+    ["bus", ["bus", "trolleybus", "share_taxi"], "Autobus", "Autobus, filobus e taxi collettivi", "M6 3.5h12a2 2 0 0 1 2 2V17H4V5.5a2 2 0 0 1 2-2zM4 11.5h16M7 17v3M17 17v3M7.5 14.2h.1M16.5 14.2h.1"],
+    ["tram", ["tram"], "Tram", "Tranvie urbane ed extraurbane", "M8 2.5h8M12 2.5V6M8 6h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2zM6 12.5h12M9.5 15.3h.1M14.5 15.3h.1M9 18l-2 3.5M15 18l2 3.5"],
+    ["metro", ["subway", "light_rail", "monorail"], "Metropolitana", "Metropolitane, metro leggere e monorotaie", "M12 2.5a9.5 9.5 0 1 0 0 19 9.5 9.5 0 1 0 0-19zM7.5 16V8.5l4.5 5 4.5-5V16"],
+    ["train", ["train"], "Treno", "Servizi ferroviari", "M5 17V9c0-4 3-6 7-6s7 2 7 6v8zM5 12h14M12 3v9M8.5 14.6h.1M15.5 14.6h.1M8 17l-3 4.5M16 17l3 4.5M6.5 19.5h11"],
+    ["ferry", ["ferry"], "Traghetto", "Traghetti, vaporetti e battelli", "M3 13.5h18L18.5 19h-13zM6 13.5V8.5h9.5l3 5M10 8.5V4.5M2.5 22c2 0 2-1 4-1s2 1 4 1 2-1 4-1 2 1 4 1 2-1 3-1"],
+    ["funicular", ["funicular"], "Funicolare", "Funicolari e ascensori inclinati", "M6 8.5 18 3v9L6 17.5zM6 13l12-5.5M12 5.8v9M2.5 22l19-8.7"],
   ];
   // Schema del trasporto pubblico: vale solo per le relazioni, non per le linee del solo orario.
   const SCHEMES = [
@@ -105,7 +109,6 @@
 
   const COLOR = Object.fromEntries([...MATCH, ...HEALTH].map(([t, c]) => [t, c]));
   const NAME = Object.fromEntries([...MATCH, ...HEALTH].map(([t, , n]) => [t, n]));
-  const DESC = Object.fromEntries(MATCH.map(([t, , , d]) => [t, d]));
   const NUM = new Intl.NumberFormat("it-IT");
   const PCT = new Intl.NumberFormat("it-IT", { style: "percent", maximumFractionDigits: 1 });
   const DATE_FMT = new Intl.DateTimeFormat("it-IT", { dateStyle: "medium", timeStyle: "short", timeZone: "Europe/Rome" });
@@ -114,14 +117,15 @@
   function metres(m) { m = Number(m) || 0; return m >= 1000 ? `${NUM.format(Math.round(m / 100) / 10)} km` : `${NUM.format(m)} m`; }
 
   // Filtri: "k:<mezzo>", "m:<confronto>", "h:<controllo>", "s:<schema>". Una relazione è visibile se
-  // tutte le sue categorie sono attive.
-  const ALL_KEYS = [...MODES.map(([t]) => "k:" + t), ...MATCH.map(([t]) => "m:" + t), ...HEALTH.map(([t]) => "h:" + t), ...SCHEMES.map(([t]) => "s:" + t)];
+  // tutte le sue categorie sono attive. "Non Su OSM" non ha una voce: sono le linee di "Solo Orario".
+  const CHECKS = HEALTH.filter(([t]) => t !== "none");
+  const ALL_KEYS = [...MODES.map(([t]) => "k:" + t), ...MATCH.map(([t]) => "m:" + t), ...CHECKS.map(([t]) => "h:" + t), ...SCHEMES.map(([t]) => "s:" + t)];
   const saved = JSON.parse(localStorage.getItem("tv-filters") || "null");
   const enabled = new Set((saved || ALL_KEYS).filter((k) => ALL_KEYS.includes(k)));
   // Scelte salvate prima che ci fosse lo schema: tutti visibili.
   if (!localStorage.getItem("tv-schemes")) { SCHEMES.forEach(([t]) => enabled.add("s:" + t)); localStorage.setItem("tv-schemes", "1"); }
   // Le linee senza relazione non hanno uno schema: spariscono quando se ne sceglie uno.
-  const passes = (m, h, mode, scheme) => (scheme ? enabled.has("s:" + scheme) : m !== "feed_only" || SCHEMES.every(([t]) => enabled.has("s:" + t))) && enabled.has("m:" + m) && enabled.has("h:" + h) && enabled.has("k:" + (MODE_OF[mode] || "bus"));
+  const passes = (m, h, mode, scheme) => (scheme ? enabled.has("s:" + scheme) : m !== "feed_only" || SCHEMES.every(([t]) => enabled.has("s:" + t))) && enabled.has("m:" + m) && (h === "none" || enabled.has("h:" + h)) && enabled.has("k:" + (MODE_OF[mode] || "bus"));
 
   // ---------------------------------------------------------------- legenda
   const legendEl = document.getElementById("legend-items");
@@ -131,20 +135,20 @@
     const group = document.createElement("details");
     group.className = "lg-group";
     group.open = openGroups.includes(prefix);
-    group.innerHTML = `<summary>${title}<span class="flag" hidden></span></summary>`;
+    group.innerHTML = `<summary class="lg-title">${title}<span class="flag" hidden></span>${legendEl.children.length ? "" : '<span class="lg-scope">in Italia</span>'}</summary>`;
     group.addEventListener("toggle", () => {
       const list = [...legendEl.children].filter((g) => g.open).map((g) => g.dataset.prefix);
       localStorage.setItem("tv-groups", JSON.stringify(list));
     });
     group.dataset.prefix = prefix;
     legendEl.appendChild(group);
-    for (const [t, color, name, desc] of items) {
+    for (const [t, color, name, desc, symbol] of items) {
       const key = prefix + t;
       const btn = document.createElement("button");
-      btn.className = "lg-item";
+      btn.className = TO_DO.has(t) ? "lg-item act" : "lg-item";
       btn.type = "button";
       btn.setAttribute("aria-pressed", String(enabled.has(key)));
-      btn.innerHTML = `${swatch(color)}<span class="name">${name}</span><span class="lg-n"></span><span class="tip">${desc}</span>`;
+      btn.innerHTML = `${swatch(color, t, symbol)}<span class="name">${name}</span><span class="lg-n"></span><span class="tip">${desc}</span>`;
       btn.addEventListener("click", () => {
         if (enabled.has(key)) enabled.delete(key); else enabled.add(key);
         btn.setAttribute("aria-pressed", String(enabled.has(key)));
@@ -170,10 +174,10 @@
     for (const g of legendEl.children) // un punto sui gruppi con qualcosa di nascosto, anche da chiusi
       g.querySelector(".flag").hidden = ALL_KEYS.every((k) => !k.startsWith(g.dataset.prefix) || enabled.has(k));
   }
-  legendGroup("Confronto Con L'Orario", "m:", MATCH, (c) => `<span class="swatch" style="background:${c}"></span>`);
-  legendGroup("Controllo Su OSM", "h:", HEALTH, (c) => `<span class="swatch ring" style="border-color:${c}"></span>`);
+  legendGroup("Confronto Con L'Orario", "m:", MATCH, (c, t) => `<span class="swatch ${t}" style="--c:${c}"></span>`);
+  legendGroup("Controllo Su OSM", "h:", CHECKS, (c) => `<span class="swatch ring" style="border-color:${c}"></span>`);
   legendGroup("Schema Su OSM", "s:", SCHEMES, (c) => `<span class="swatch scheme">${c}</span>`);
-  legendGroup("Mezzo", "k:", MODES, () => '<span class="swatch kind"></span>');
+  legendGroup("Mezzo", "k:", MODES, (c, t, path) => `<svg class="icon kind" viewBox="0 0 24 24" aria-hidden="true"><path d="${path}"/></svg>`);
   updateFiltered();
 
   document.getElementById("atom").href = `${API}/v1/changes.atom`;
@@ -183,21 +187,44 @@
   const map = UI.createMap(cfg);
   const empty = { type: "FeatureCollection", features: [] };
   const fc = (features) => ({ type: "FeatureCollection", features });
-  const by = (prop, list) => ["match", ["get", prop], ...list.flatMap(([t, c]) => [t, c]), "#94a3b8"];
+  const by = (prop, list) => ["match", ["get", prop], ...list.flatMap(([t, c]) => [t, c]), "#cbd5e1"];
   const STOP_COLOR = [["ok", "#16a34a"], ["missing", "#dc2626"], ["extra", "#ea580c"], ["none", "#64748b"]];
+  const NO_DATA_EDGE = "#7b8a9e"; // il grigio chiaro da solo si perde sulla mappa
   const LINES_FROM = 11; // zoom da cui si vedono i percorsi
 
+  // Il simbolo "+" si ridà alla mappa a ogni cambio di stile (tema), che toglie le immagini.
+  map.on("styleimagemissing", (e) => {
+    if (e.id !== "own-plus" || map.hasImage(e.id)) return;
+    const c = Object.assign(document.createElement("canvas"), { width: 28, height: 28 }), g = c.getContext("2d");
+    g.fillStyle = "#fff";
+    g.fillRect(4, 11.5, 20, 5);
+    g.fillRect(11.5, 4, 5, 20);
+    map.addImage(e.id, g.getImageData(0, 0, 28, 28), { pixelRatio: 2 });
+  });
+  const lineColor = { "lines-none-edge": NO_DATA_EDGE, "lines-none": "#a9b5c4", lines: by("match", MATCH), "lines-feed": COLOR.feed_only };
+  const LINE_LAYERS = Object.keys(lineColor);
   map.on("load", () => {
     for (const id of ["lines", "routes", "sel-line", "sel-stops", "sel-issues"]) map.addSource(id, { type: "geojson", data: empty });
     const width = (a, b, c) => ["interpolate", ["linear"], ["zoom"], 11, a, 14, b, 18, c];
-    map.addLayer({ id: "lines", type: "line", source: "lines", filter: ["!=", ["get", "match"], "feed_only"], layout: { "line-join": "round", "line-cap": "round" },
-      paint: { "line-color": by("match", MATCH), "line-width": width(1.4, 2.6, 5), "line-opacity": 0.75 } });
+    const round = { "line-join": "round", "line-cap": "round" };
+    // Linee opache: trasparenti, dove si sovrappongono darebbero colori che la legenda non ha. Sopra a
+    // tutte, e un po' più larghe, quelle con un problema; sotto, chiare e con un bordo, quelle senza confronto.
+    const PRIORITY = ["match", ["get", "match"], "no_data", 0, "same", 1, "osm_only", 2, "feed_only", 3, 4];
+    const problem = (a, b) => ["match", ["get", "match"], "same", a, b];
+    for (const [id, w] of [["lines-none-edge", width(2.6, 4, 7)], ["lines-none", width(1.2, 2.2, 4.6)]])
+      map.addLayer({ id, type: "line", source: "lines", filter: ["==", ["get", "match"], "no_data"], layout: round, paint: { "line-color": lineColor[id], "line-width": w } });
+    map.addLayer({ id: "lines", type: "line", source: "lines", filter: ["!", ["in", ["get", "match"], ["literal", ["feed_only", "no_data"]]]],
+      layout: { ...round, "line-sort-key": PRIORITY },
+      paint: { "line-color": lineColor.lines, "line-width": width(problem(1.4, 1.8), problem(2.4, 3.2), problem(4.5, 6)) } });
     map.addLayer({ id: "lines-feed", type: "line", source: "lines", filter: ["==", ["get", "match"], "feed_only"],
-      paint: { "line-color": COLOR.feed_only, "line-width": width(1, 1.8, 3), "line-opacity": 0.6, "line-dasharray": [2, 2] } });
-    map.addLayer({ id: "routes", type: "circle", source: "routes",
+      paint: { "line-color": lineColor["lines-feed"], "line-width": width(1.2, 2, 3), "line-dasharray": [2, 2] } });
+    map.addLayer({ id: "routes", type: "circle", source: "routes", layout: { "circle-sort-key": ["+", PRIORITY, ["match", ["get", "health"], "error", 0.5, 0]] },
       paint: { "circle-radius": ["interpolate", ["linear"], ["zoom"], 8, 5, 13, 7, 17, 9], "circle-color": by("match", MATCH),
         "circle-stroke-width": ["match", ["get", "health"], ["error", "warning"], 3, 1.5],
-        "circle-stroke-color": ["match", ["get", "health"], "error", COLOR.error, "warning", COLOR.warning, "#fff"] } });
+        "circle-stroke-color": ["match", ["get", "health"], "error", COLOR.error, "warning", COLOR.warning, ["match", ["get", "match"], "no_data", NO_DATA_EDGE, "#fff"]] } });
+    // "+" nei punti che mancano su OSM: non si distinguono solo dal colore.
+    map.addLayer({ id: "routes-add", type: "symbol", source: "routes", filter: ["==", ["get", "match"], "feed_only"],
+      layout: { "icon-image": "own-plus", "icon-size": ["interpolate", ["linear"], ["zoom"], 8, 0.5, 13, 0.7, 17, 0.9], "icon-allow-overlap": true, "icon-ignore-placement": true } });
     // Relazione scelta: percorso, fermate e punti con un problema.
     map.addLayer({ id: "sel-casing", type: "line", source: "sel-line", layout: { "line-join": "round", "line-cap": "round" },
       paint: { "line-color": "#fff", "line-width": width(8, 10, 14), "line-opacity": 0.9, "line-offset": ["coalesce", ["get", "offset"], 0] } });
@@ -210,7 +237,7 @@
         "circle-color": ["match", ["get", "s"], "missing", "#fff", by("s", STOP_COLOR)],
         "circle-stroke-width": ["interpolate", ["linear"], ["zoom"], 9, 1, 13, 2], "circle-stroke-color": ["match", ["get", "s"], "missing", by("s", STOP_COLOR), "#fff"] } });
 
-    const clickable = ["routes", "lines", "lines-feed", "sel-stops"];
+    const clickable = ["routes", ...LINE_LAYERS, "sel-stops"];
     for (const layer of clickable) {
       map.on("mouseenter", layer, () => (map.getCanvas().style.cursor = "pointer"));
       map.on("mouseleave", layer, () => (map.getCanvas().style.cursor = ""));
@@ -227,7 +254,7 @@
       const point = map.queryRenderedFeatures(e.point, { layers: ["routes"] })[0];
       if (point) return openRoute(point.properties.id, UI.pointOf(point));
       const found = new Map();
-      for (const f of map.queryRenderedFeatures(box, { layers: ["lines", "lines-feed"] })) found.set(f.properties.id, f.properties);
+      for (const f of map.queryRenderedFeatures(box, { layers: LINE_LAYERS })) found.set(f.properties.id, f.properties);
       if (found.size === 1) openRoute([...found.keys()][0], e.lngLat);
       else if (found.size) choose([...found.values()], e.lngLat);
     });
@@ -397,6 +424,7 @@
       el.addEventListener("click", (e) => {
         e.stopPropagation();
         hoverPopup?.remove();
+        if (!e.detail) map.getCanvas().focus(); // da tastiera: ingrandendo il pulsante sparisce
         map.easeTo({ center, zoom: Math.min(map.getZoom() + 2, 16) });
       });
       el.addEventListener("pointerenter", (e) => {
@@ -407,6 +435,7 @@
       });
       el.addEventListener("pointerleave", () => { hoverPopup?.remove(); hoverPopup = null; });
       markers.set(sig, new maplibregl.Marker({ element: el }).setLngLat(center).addTo(map));
+      el.setAttribute("aria-label", el.dataset.label); // dopo addTo, che ci scrive "Map marker"
     }
     for (const [sig, m] of markers) if (!keep.has(sig)) { m.remove(); markers.delete(sig); }
   }
@@ -428,16 +457,18 @@
   const pieHealth = (t) => (t === "none" ? "var(--line)" : COLOR[t]);
   function pieElement({ counts, health, total }) {
     const r = pieRadius(total), r1 = r * 0.74, r2 = r * 0.56, size = r * 2;
-    const el = document.createElement("div");
+    const el = document.createElement("button"), share = (t, text) => counts[t] && `${PCT.format(counts[t] / total)} ${text}`;
+    el.type = "button";
     el.className = "pie";
-    el.innerHTML = `<svg width="${size}" height="${size}" viewBox="0 0 ${size} ${size}"><circle cx="${r}" cy="${r}" r="${r}" class="bg"/>
-      ${ring(r, r, r1 + 1, MATCH.map(([t, c]) => [c, counts[t] || 0]), total)}${ring(r, r1, r2 + 1, HEALTH.map(([t]) => [pieHealth(t), health[t] || 0]), total)}
+    el.dataset.label = `${[plural(total, "linea", "linee"), share("differs", "diverse dall'orario"), share("feed_only", "solo nell'orario"), share("osm_only", "solo su OSM")].filter(Boolean).join(", ")}. Ingrandisci`;
+    el.innerHTML = `<svg aria-hidden="true" width="${size}" height="${size}" viewBox="0 0 ${size} ${size}"><circle cx="${r}" cy="${r}" r="${r}" class="bg"/>
+      ${ring(r, r, r1 + 1, MATCH.map(([t]) => [COLOR[t], counts[t] || 0]), total)}${ring(r, r1, r2 + 1, HEALTH.map(([t]) => [pieHealth(t), health[t] || 0]), total)}
       <text x="50%" y="50%" text-anchor="middle" dominant-baseline="central" font-size="${Math.max(10, Math.round(r2 * 0.6))}">${NUM.format(total)}</text></svg>`;
     return el;
   }
   function pieDetails({ counts, health, total }) {
     const row = (sw, name, n) => `<tr><td>${sw}${name}</td><td class="n">${PCT.format(n / total)}</td><td class="n">${NUM.format(n)}</td></tr>`;
-    const m = MATCH.filter(([t]) => counts[t]).map(([t, c, n]) => row(`<span class="sw" style="background:${c}"></span>`, n, counts[t])).join("");
+    const m = MATCH.filter(([t]) => counts[t]).map(([t, , n]) => row(`<span class="sw" style="background:${COLOR[t]}"></span>`, n, counts[t])).join("");
     const h = HEALTH.filter(([t]) => health[t]).map(([t, , n]) => row(`<span class="sw ring" style="border-color:${pieHealth(t)}"></span>`, n, health[t])).join("");
     return `<div class="pie-details"><b>${plural(total, "linea", "linee")}</b><table>${m}<tr class="sep"><td colspan="3"></td></tr>${h}</table>
       <div class="hint">Clic per ingrandire</div></div>`;
@@ -449,12 +480,14 @@
     shown = d;
     focusOn(false);
     const f = (geometry, properties) => ({ type: "Feature", geometry, properties });
-    map.getSource("sel-line").setData(d?.geometry ? f(d.geometry, { color: COLOR[d.match] }) : empty);
+    map.getSource("sel-line").setData(d?.geometry ? f(d.geometry, { color: d.match === "no_data" ? NO_DATA_EDGE : COLOR[d.match] }) : empty);
     map.getSource("sel-stops").setData(fc((d?.stops || []).map((s) => f({ type: "Point", coordinates: s.at || s.fat }, { s: s.s, row: JSON.stringify(s) }))));
     map.getSource("sel-issues").setData(empty);
-    const dim = d ? 0.18 : null; // le altre linee si fanno da parte
-    map.setPaintProperty("lines", "line-opacity", dim ?? 0.75);
-    map.setPaintProperty("lines-feed", "line-opacity", dim ?? 0.6);
+    // Le altre linee si fanno da parte: trasparenti, ma tutte grigie, così i colori non si mescolano.
+    for (const id of LINE_LAYERS) {
+      map.setPaintProperty(id, "line-opacity", d ? 0.25 : 1);
+      map.setPaintProperty(id, "line-color", d ? NO_DATA_EDGE : lineColor[id]);
+    }
     const url = new URL(location.href);
     if (d) url.searchParams.set("r", d.osm ? d.osm.id : d.id); else url.searchParams.delete("r");
     history.replaceState(history.state, "", url);
@@ -466,7 +499,7 @@
     focused = on;
     document.body.classList.toggle("focused", on);
     if (on) hoverPopup?.remove();
-    for (const id of ["lines", "lines-feed", "routes"]) map.setLayoutProperty(id, "visibility", on ? "none" : "visible");
+    for (const id of [...LINE_LAYERS, "routes", "routes-add"]) map.setLayoutProperty(id, "visibility", on ? "none" : "visible");
   }
   // Lo spazio libero accanto alla scheda: a destra sul computer, in basso sul telefono.
   const room = () => (innerWidth > 720 ? { top: 60, bottom: 60, left: focused ? 480 : 60, right: focused ? 90 : 480 } : { top: 90, bottom: innerHeight * 0.62, left: 40, right: 60 });
@@ -476,7 +509,7 @@
     map.fitBounds(b, { maxZoom: 17, duration: 600, padding: room() });
   }
 
-  const title = (d) => `${d.ref ? `<span class="ref" style="--c:${COLOR[d.match]}">${esc(d.ref)}</span>` : ""}${esc(d.name || (d.ref ? MODE_NAME[d.mode] : "Linea senza nome"))}`;
+  const title = (d) => `${d.ref ? `<span class="ref" style="--c:${REF[d.match]};--on:${UI.textOn(REF[d.match])}">${esc(d.ref)}</span>` : ""}${esc(d.name || (d.ref ? MODE_NAME[d.mode] : "Linea senza nome"))}`;
 
   // Più linee nello stesso punto: si sceglie da un elenco.
   function choose(list, lngLat) {
@@ -525,6 +558,7 @@
       ${osm ? `<div class="links"><a href="${osm}" target="_blank" rel="noopener">OpenStreetMap</a></div>` : ""}</div>`;
   }
 
+  const idURL = (relation) => `https://www.openstreetmap.org/edit?editor=id&relation=${relation}`;
   function detailsHTML(d) {
     const t = d.tags || {}, count = { ok: 0, missing: 0, extra: 0, none: 0 };
     d.stops.forEach((s) => count[s.s]++);
@@ -543,12 +577,13 @@
     const partial = f && !f.trust.sequences && d.match === "same" ? '<div class="muted">Per questa fonte le fermate servite non sono affidabili: il confronto si limita a riconoscere la linea.</div>' : "";
     return `<div class="popup">
       <h3>${title(d)}<span class="h-sub">${MODE_NAME[d.mode] || esc(d.mode)}${facts ? ` · ${facts}` : ""}</span></h3>
-      <div class="badges"><span class="badge" title="${DESC[d.match]}" style="background:${COLOR[d.match]}">${NAME[d.match]}</span>
+      <div class="badges">${UI.badge(NAME[d.match], COLOR[d.match])}
         ${d.osm ? `<span class="badge health" style="--c:${COLOR[d.health]}">${NAME[d.health]}</span>` : ""}
         ${SCHEME_NAME[d.scheme] ? `<span class="badge health" style="--c:var(--line)">${SCHEME_NAME[d.scheme]}</span>` : ""}</div>
-      ${d.osm ? `<div class="editors">${convertible(d) ? '<button type="button" class="ed primary" data-convert>Converti In PTv2</button>'
+      ${d.osm ? `<div class="editors">${convertible(d) ? '<button type="button" class="ed primary" data-convert>Converti in PTv2</button>'
         : fixable(d) ? '<button type="button" class="ed primary" data-fix>Correggi</button>' : ""}
-        <button type="button" class="ed${convertible(d) || fixable(d) ? "" : " primary"}" id="josm">Apri In JOSM</button></div>
+        <a class="ed${convertible(d) || fixable(d) ? "" : " primary"}" href="${idURL(d.osm.id)}" target="_blank" rel="noopener">Modifica in iD</a>
+        <button type="button" class="ed" id="josm">Apri in JOSM</button></div>
         <div class="links"><a href="${esc(d.osm.url)}" target="_blank" rel="noopener">Relazione ${d.osm.id}</a>${(d.masters || []).map((m) =>
           `<button type="button" data-master="${m}">Route Master${d.masters.length > 1 ? ` ${m}` : ""}</button>`).join("")}</div>` : ""}
       ${main.length ? `<ul class="issues">${main.map(row).join("")}</ul>` : ""}
@@ -557,7 +592,7 @@
         `<li class="${s.s}" data-stop="${i}" style="--c:${STOP_COLOR.find(([k]) => k === s.s)[1]}">${esc(s.n || s.fn || "Senza nome")}${s.r ? ` <span class="muted">${esc(s.r)}</span>` : ""}
           ${STOP_TEXT[s.s] && d.match !== "feed_only" ? `<small>${STOP_TEXT[s.s]}</small>` : ""}</li>`).join("")}</ol></details>` : ""}
       ${f ? `<details${d.match === "feed_only" ? " open" : ""}><summary>${d.match === "osm_only" ? "Orario in cui manca" : "Orario"}: ${esc(f.name)}</summary>
-        <div>${colour ? `<span class="ref" style="--c:${colour}">${esc(l.ref || " ")}</span>` : l?.ref ? `<b>${esc(l.ref)}</b> ` : ""}${esc(l?.name || "")}</div>
+        <div>${colour ? `<span class="ref" style="--c:${colour};--on:${UI.textOn(colour)}">${esc(l.ref || " ")}</span>` : l?.ref ? `<b>${esc(l.ref)}</b> ` : ""}${esc(l?.name || "")}</div>
         <div class="muted">${[l?.headsign && `Destinazione ${l.headsign}`, l?.trips > 0 && plural(l.trips, "corsa prevista", "corse previste"), l?.variants > 1 && `${l.variants} percorsi diversi`].filter(Boolean).map(esc).join(" · ")}</div>
         ${flagsHTML(f.trust)}${partial}${f.note ? `<div class="small-note muted">${esc(f.note)}</div>` : ""}
         <div class="small-note muted">Non copiare l'orario in OSM: verifica sul posto o su una fonte ammessa.</div>
@@ -579,7 +614,7 @@
     const sheet = document.getElementById("sheet-body");
     opener = button;
     focusOn(true);
-    sheet.innerHTML = `<div class="popup"><button type="button" class="ed" data-back>← Torna Alla Relazione</button>
+    sheet.innerHTML = `<div class="popup"><button type="button" class="ed" data-back>← Torna alla relazione</button>
       <h3>${title(d)}<span class="h-sub">${subtitle}</span></h3><div id="focus"></div></div>`;
     sheet.scrollTop = 0;
     sheet.querySelector("[data-back]").addEventListener("click", closeFocus);
@@ -622,7 +657,7 @@
           <small>${[r.length && metres(r.length), NAME[r.health], r.id === d.id && "questa"].filter(Boolean).map(esc).join(" · ")}</small></button>
         <button type="button" class="more" data-open="${esc(r.id)}">Apri</button></li>`
         : `<li style="--c:var(--line)"><a href="https://www.openstreetmap.org/relation/${r.relation}" target="_blank" rel="noopener">Relazione ${r.relation}</a><small>Non è nei dati del sito: fuori dall'Italia, o non è una linea</small></li>`)).join("")}</ul>
-      <div class="editors"><button type="button" class="ed" data-josm>Apri In JOSM</button>${osm}</div>`;
+      <div class="editors"><a class="ed primary" href="${idURL(id)}" target="_blank" rel="noopener">Modifica in iD</a><button type="button" class="ed" data-josm>Apri in JOSM</button>${osm}</div>`;
     const drawn = m.routes.map((r, n) => ({ r, n })).filter(({ r }) => r.geometry);
     const draw = (list) => {
       map.getSource("sel-line").setData(fc(list.map(({ r, n }) => ({ type: "Feature", properties: { color: color(n), offset: list.length > 1 ? 3 : 0 }, geometry: r.geometry }))));
@@ -678,15 +713,15 @@
     const options = (k) => r.stops.map((s, i) => `<option value="${i}"${termini?.[k] === i ? " selected" : ""}>${esc(C.stopName(s) || `Fermata ${s.m.ref}`)}</option>`).join("");
     box.innerHTML = `${incomplete ? '<div class="ptv2-warn"><b>Risultato incompleto.</b> Il percorso non è tutto ricostruibile: prima di caricare il file inserisci in JOSM le strade giuste nei punti qui sotto.</div>' : ""}
       <ul class="trips">${r.trips.map((t, n) => `<li style="--c:${TRIP_COLOR[n]}"><b>${names[n]}</b> ${esc(t.from || "?")} → ${esc(t.to || "?")}<small>${metres(Math.round(t.length))}, ${plural(stopCount(t.stops), "fermata", "fermate")}</small></li>`).join("")}</ul>
-      <div class="editors"><button type="button" class="ed primary" data-osc>${incomplete ? "Scarica .osc Incompleto" : "Scarica .osc"}</button></div>
+      <div class="editors"><button type="button" class="ed primary" data-osc>${incomplete ? "Scarica .osc incompleto" : "Scarica .osc"}</button></div>
       ${done.length ? `<div class="small-note">Corretto: ${done.join("; ")}.${r.repaired.length ? ' <button type="button" class="more" data-fixed>Mostra</button>' : ""}</div>` : ""}
       ${r.warnings.length ? `<ul class="issues">${r.warnings.map((w, i) => `<li style="--c:${COLOR[w.code === "gap" ? "error" : "warning"]}"><span class="lv"></span><span class="tx">${esc(w.text)}</span>
         ${places(w) ? `<button type="button" data-warning="${i}">Mostra</button>` : ""}</li>`).join("")}</ul>` : ""}
       ${r.stops.length > 1 ? `<details class="termini"${termini ? " open" : ""}><summary>Percorso sbagliato?</summary>
         ${r.roles || r.circular ? "" : `<div>${two ? "Dalle fermate sembrano esserci tutte e due le direzioni." : "La relazione descrive una direzione sola."}
-          <button type="button" class="more" data-single="${two}">${two ? "Tieni Una Direzione" : "Aggiungi Il Ritorno"}</button></div>`}
+          <button type="button" class="more" data-single="${two}">${two ? "Tieni una direzione" : "Aggiungi il ritorno"}</button></div>`}
         <label>Partenza <select>${options(0)}</select></label><label>Arrivo <select>${options(1)}</select></label>
-        <button type="button" class="more" data-again>Rifai Il Percorso</button></details>` : ""}
+        <button type="button" class="more" data-again>Rifai il percorso</button></details>` : ""}
       ${howTo}`;
     box.querySelectorAll("[data-warning]").forEach((b) => b.addEventListener("click", () => showPlaces(places(r.warnings[b.dataset.warning]))));
     box.querySelector("[data-fixed]")?.addEventListener("click", () => showPlaces(r.repaired.map((x) => x.at)));
@@ -802,7 +837,7 @@
       const s = await UI.getJSON(`${API}/v1/stats`);
       const set = (key, n) => { legendItems[key].querySelector(".lg-n").textContent = NUM.format(n || 0); };
       for (const [t] of MATCH) set("m:" + t, s.matches?.[t]);
-      for (const [t] of HEALTH) set("h:" + t, t === "none" ? s.matches?.feed_only : s.health?.[t]);
+      for (const [t] of CHECKS) set("h:" + t, s.health?.[t]);
       for (const [t, list] of MODES) set("k:" + t, list.reduce((n, m) => n + (s.modes?.[m] || 0), 0));
       if (s.schemes) for (const [t] of SCHEMES) set("s:" + t, s.schemes[t]);
       const chosen = issueEl.value;
