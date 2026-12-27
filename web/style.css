@@ -87,3 +87,4 @@
 
 /* ---------- tema scuro */
 [data-theme="dark"] .flag-yes { background: #143a24; color: #86efac; }
+@media (max-width: 1000px) { .issue-filter select, .termini select { min-height: 44px; } }
