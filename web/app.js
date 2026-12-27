@@ -126,11 +126,18 @@
   // ---------------------------------------------------------------- legenda
   const legendEl = document.getElementById("legend-items");
   const legendItems = {};
+  const openGroups = JSON.parse(localStorage.getItem("tv-groups") || '["m:"]'); // gli altri si aprono con un clic
   function legendGroup(title, prefix, items, swatch) {
-    const h = document.createElement("div");
-    h.className = "lg-title";
-    h.textContent = title;
-    legendEl.appendChild(h);
+    const group = document.createElement("details");
+    group.className = "lg-group";
+    group.open = openGroups.includes(prefix);
+    group.innerHTML = `<summary>${title}<span class="flag" hidden></span></summary>`;
+    group.addEventListener("toggle", () => {
+      const list = [...legendEl.children].filter((g) => g.open).map((g) => g.dataset.prefix);
+      localStorage.setItem("tv-groups", JSON.stringify(list));
+    });
+    group.dataset.prefix = prefix;
+    legendEl.appendChild(group);
     for (const [t, color, name, desc] of items) {
       const key = prefix + t;
       const btn = document.createElement("button");
@@ -146,7 +153,7 @@
         render(); // i filtri lavorano sui dati già scaricati: nessuna nuova richiesta
       });
       legendItems[key] = btn;
-      legendEl.appendChild(btn);
+      group.appendChild(btn);
     }
   }
   const issueEl = document.getElementById("issue");
@@ -158,7 +165,11 @@
     updateFiltered();
     render();
   }
-  const updateFiltered = () => UI.setFiltered(!!issueEl.value || !ALL_KEYS.every((k) => enabled.has(k)), showAll);
+  function updateFiltered() {
+    UI.setFiltered(!!issueEl.value || !ALL_KEYS.every((k) => enabled.has(k)), showAll);
+    for (const g of legendEl.children) // un punto sui gruppi con qualcosa di nascosto, anche da chiusi
+      g.querySelector(".flag").hidden = ALL_KEYS.every((k) => !k.startsWith(g.dataset.prefix) || enabled.has(k));
+  }
   legendGroup("Confronto Con L'Orario", "m:", MATCH, (c) => `<span class="swatch" style="background:${c}"></span>`);
   legendGroup("Controllo Su OSM", "h:", HEALTH, (c) => `<span class="swatch ring" style="border-color:${c}"></span>`);
   legendGroup("Schema Su OSM", "s:", SCHEMES, (c) => `<span class="swatch scheme">${c}</span>`);
@@ -520,34 +531,37 @@
     const summary = d.match === "feed_only" ? NUM.format(count.missing)
       : count.none ? NUM.format(count.none)
       : [plural(count.ok, "in comune", "in comune"), count.missing && plural(count.missing, "mancante", "mancanti"), count.extra && `${NUM.format(count.extra)} in più`].filter(Boolean).join(", ");
-    const issues = d.issues.map((i, n) => {
+    const row = ([i, n]) => {
       const [name, text] = ISSUES[i.code] || [i.code, () => ""];
-      return `<li style="--c:${COLOR[i.level]}"><span class="lv" title="${NAME[i.level]}"></span><span class="tx">${name}<small>${esc(text(i))}${i.code === "old_scheme" && !convertible(d) ? " Il sito può convertirla quando è completa e senza errori o avvisi." : ""}</small></span>
-        ${i.at ? `<button type="button" data-issue="${n}">Mostra</button>` : ""}</li>`;
-    }).join("");
-    const facts = [t.from && t.to && `${t.from} → ${t.to}`, d.operator, d.length && `${metres(d.length)} di percorso`].filter(Boolean).map(esc).join(" · ");
+      return `<li style="--c:${COLOR[i.level]}"><details><summary><span class="lv" title="${NAME[i.level]}"></span>${name}</summary>
+        <div class="tx">${esc(text(i))}${i.code === "old_scheme" && !convertible(d) ? " Il sito può convertirla quando è completa e senza errori o avvisi." : ""}
+        ${i.at ? `<button type="button" class="more" data-issue="${n}">Mostra</button>` : ""}</div></details></li>`;
+    };
+    const all = d.issues.map((i, n) => [i, n]), main = all.filter(([i]) => i.level !== "info"), minor = all.filter(([i]) => i.level === "info");
+    const facts = [t.from && t.to && `${t.from} → ${t.to}`, d.operator].filter(Boolean).map(esc).join(" · ");
     const l = d.line, f = d.feed, colour = l?.colour && /^#[0-9A-F]{6}$/i.test(l.colour) ? l.colour : null;
-    const partial = f && !f.trust.sequences && d.match === "same" ? '<div class="small-note muted">Per questa fonte le fermate servite non sono affidabili: il confronto si limita a riconoscere la linea.</div>' : "";
+    const partial = f && !f.trust.sequences && d.match === "same" ? '<div class="muted">Per questa fonte le fermate servite non sono affidabili: il confronto si limita a riconoscere la linea.</div>' : "";
     return `<div class="popup">
       <h3>${title(d)}<span class="h-sub">${MODE_NAME[d.mode] || esc(d.mode)}${facts ? ` · ${facts}` : ""}</span></h3>
-      <div class="badges"><span class="badge" style="background:${COLOR[d.match]}">${NAME[d.match]}</span>
+      <div class="badges"><span class="badge" title="${DESC[d.match]}" style="background:${COLOR[d.match]}">${NAME[d.match]}</span>
         ${d.osm ? `<span class="badge health" style="--c:${COLOR[d.health]}">${NAME[d.health]}</span>` : ""}
         ${SCHEME_NAME[d.scheme] ? `<span class="badge health" style="--c:var(--line)">${SCHEME_NAME[d.scheme]}</span>` : ""}</div>
-      <div>${DESC[d.match]}.</div>${partial}
-      ${d.osm ? `<div class="editors"><button type="button" class="ed primary" id="josm">Apri In JOSM</button>
-        <a class="ed" href="${esc(d.osm.url)}" target="_blank" rel="noopener">Relazione ${d.osm.id}</a>
-        ${(d.masters || []).map((m) => `<button type="button" class="ed" data-master="${m}">Route Master${d.masters.length > 1 ? ` ${m}` : ""}</button>`).join("")}
-        ${convertible(d) ? '<button type="button" class="ed" data-convert>Converti In PTv2</button>' : ""}</div>` : ""}
-      ${issues ? `<h4>Problemi</h4><ul class="issues">${issues}</ul>` : ""}
-      ${d.stops.length ? `<details${d.match === "differs" || d.match === "feed_only" ? " open" : ""}><summary>Fermate: ${summary}</summary><ol class="stops">${d.stops.map((s, i) =>
+      ${d.osm ? `<div class="editors">${convertible(d) ? '<button type="button" class="ed primary" data-convert>Converti In PTv2</button>'
+        : fixable(d) ? '<button type="button" class="ed primary" data-fix>Correggi</button>' : ""}
+        <button type="button" class="ed${convertible(d) || fixable(d) ? "" : " primary"}" id="josm">Apri In JOSM</button></div>
+        <div class="links"><a href="${esc(d.osm.url)}" target="_blank" rel="noopener">Relazione ${d.osm.id}</a>${(d.masters || []).map((m) =>
+          `<button type="button" data-master="${m}">Route Master${d.masters.length > 1 ? ` ${m}` : ""}</button>`).join("")}</div>` : ""}
+      ${main.length ? `<ul class="issues">${main.map(row).join("")}</ul>` : ""}
+      ${minor.length ? `<details><summary>Dettagli da migliorare: ${minor.length}</summary><ul class="issues">${minor.map(row).join("")}</ul></details>` : ""}
+      ${d.stops.length ? `<details><summary>Fermate: ${summary}</summary><ol class="stops">${d.stops.map((s, i) =>
         `<li class="${s.s}" data-stop="${i}" style="--c:${STOP_COLOR.find(([k]) => k === s.s)[1]}">${esc(s.n || s.fn || "Senza nome")}${s.r ? ` <span class="muted">${esc(s.r)}</span>` : ""}
           ${STOP_TEXT[s.s] && d.match !== "feed_only" ? `<small>${STOP_TEXT[s.s]}</small>` : ""}</li>`).join("")}</ol></details>` : ""}
-      ${f ? `<h4>${d.match === "osm_only" ? "Orario in cui manca" : "Orario"}</h4>
+      ${f ? `<details${d.match === "feed_only" ? " open" : ""}><summary>${d.match === "osm_only" ? "Orario in cui manca" : "Orario"}: ${esc(f.name)}</summary>
         <div>${colour ? `<span class="ref" style="--c:${colour}">${esc(l.ref || " ")}</span>` : l?.ref ? `<b>${esc(l.ref)}</b> ` : ""}${esc(l?.name || "")}</div>
         <div class="muted">${[l?.headsign && `Destinazione ${l.headsign}`, l?.trips > 0 && plural(l.trips, "corsa prevista", "corse previste"), l?.variants > 1 && `${l.variants} percorsi diversi`].filter(Boolean).map(esc).join(" · ")}</div>
-        <div class="links"><a href="${esc(f.page)}" target="_blank" rel="noopener">${esc(f.name)} (${f.source === "nap" ? "CCISS" : "BusOne"})</a></div>
-        ${flagsHTML(f.trust)}${f.note ? `<div class="small-note muted">${esc(f.note)}</div>` : ""}
-        <div class="small-note muted">Non copiare l'orario in OSM: verifica sul posto o su una fonte ammessa.</div>` : ""}
+        ${flagsHTML(f.trust)}${partial}${f.note ? `<div class="small-note muted">${esc(f.note)}</div>` : ""}
+        <div class="small-note muted">Non copiare l'orario in OSM: verifica sul posto o su una fonte ammessa.</div>
+        <div class="links"><a href="${esc(f.page)}" target="_blank" rel="noopener">Fonte (${f.source === "nap" ? "CCISS" : "BusOne"})</a></div></details>` : ""}
     </div>`;
   }
   const flagsHTML = (trust) => `<div class="flags">${FLAGS.map(([k, n]) => `<span class="${trust[k] ? "flag-yes" : "flag-no"}" title="${trust[k] ? "Affidabile" : "Non affidabile"}">${n}</span>`).join("")}</div>`;
@@ -555,6 +569,9 @@
   // ---------------------------------------------------------------- da PTv1 a PTv2 (convert.js)
   const has = (d, code) => d.issues.some((i) => i.code === code);
   const convertible = (d) => !!d.osm && (d.scheme === "v1" || has(d, "old_scheme")) && ["ok", "info"].includes(d.health) && !has(d, "outside") && !has(d, "fixme");
+  // Correzioni semplici (fix.js): si prova se c'è almeno un problema di quel tipo.
+  const fixable = (d) => !!d.osm && !has(d, "old_scheme") && d.issues.some((i) => window.FIX.CODES.includes(i.code)
+    && (i.code !== "no_from_to" || !["gap", "no_ways", "no_stops", "unsorted"].some((c) => has(d, c))));
   const TRIP_COLOR = ["#2563eb", "#ea580c", "#16a34a", "#c026d3", "#0891b2", "#ca8a04", "#e11d48", "#7c3aed"];
 
   let opener = ""; // il pulsante che ha aperto la vista a parte
@@ -599,15 +616,13 @@
     }
     if (!box.isConnected) return; // intanto si può tornare indietro o chiudere
     const t = m.tags, color = (n) => TRIP_COLOR[n % TRIP_COLOR.length];
-    const facts = [t.name, t.operator || t.network, plural(m.routes.length, "relazione", "relazioni")].filter(Boolean).map(esc).join(" · ");
-    box.innerHTML = `<div class="muted">${facts}</div>
-      <div class="editors"><button type="button" class="ed primary" data-josm>Apri In JOSM</button>${osm}</div>
+    box.innerHTML = `<div class="muted">${[t.name, plural(m.routes.length, "relazione", "relazioni")].filter(Boolean).map(esc).join(" · ")}</div>
       <ul class="trips">${m.routes.map((r, n) => (r.known ? `<li style="--c:${color(n)}">
-        <b>${r.from && r.to ? `${esc(r.from)} → ${esc(r.to)}` : esc(r.name || `Relazione ${r.relation}`)}</b>
-        <small>${[r.ref, r.length && metres(r.length), SCHEME_NAME[r.scheme], NAME[r.health], r.id === d.id && "relazione di partenza"].filter(Boolean).map(esc).join(" · ")}</small>
-        ${r.geometry ? `<button type="button" class="more" data-only="${n}" aria-pressed="false">Solo Questa</button>` : ""}
-        <button type="button" class="more" data-open="${esc(r.id)}">Dettagli</button></li>`
-        : `<li style="--c:var(--line)"><a href="https://www.openstreetmap.org/relation/${r.relation}" target="_blank" rel="noopener">Relazione ${r.relation}</a><small>Non è nei dati del sito: fuori dall'Italia, o non è una linea</small></li>`)).join("")}</ul>`;
+        <button type="button" class="trip" data-only="${n}" aria-pressed="false"${r.geometry ? "" : " disabled"}><b>${r.from && r.to ? `${esc(r.from)} → ${esc(r.to)}` : esc(r.name || `Relazione ${r.relation}`)}</b>
+          <small>${[r.length && metres(r.length), NAME[r.health], r.id === d.id && "questa"].filter(Boolean).map(esc).join(" · ")}</small></button>
+        <button type="button" class="more" data-open="${esc(r.id)}">Apri</button></li>`
+        : `<li style="--c:var(--line)"><a href="https://www.openstreetmap.org/relation/${r.relation}" target="_blank" rel="noopener">Relazione ${r.relation}</a><small>Non è nei dati del sito: fuori dall'Italia, o non è una linea</small></li>`)).join("")}</ul>
+      <div class="editors"><button type="button" class="ed" data-josm>Apri In JOSM</button>${osm}</div>`;
     const drawn = m.routes.map((r, n) => ({ r, n })).filter(({ r }) => r.geometry);
     const draw = (list) => {
       map.getSource("sel-line").setData(fc(list.map(({ r, n }) => ({ type: "Feature", properties: { color: color(n), offset: list.length > 1 ? 3 : 0 }, geometry: r.geometry }))));
@@ -626,6 +641,7 @@
     box.querySelector("[data-josm]").addEventListener("click", (e) => toJOSM(e.currentTarget, id));
   }
 
+  const CHANGED = "<div>La relazione è cambiata su OSM dopo l'ultimo controllo. Riprova fra un'ora, quando il sito l'avrà controllata di nuovo.</div>";
   async function convert(d, box, loaded, choice = {}) { // choice: { termini, single } scelti a mano
     const C = window.PTV2, wait = (text) => { box.innerHTML = `<div class="muted" role="status">${text}</div>`; };
     const here = () => box.isConnected; // intanto si può tornare indietro o chiudere
@@ -634,7 +650,7 @@
       loaded ??= await C.load(d.osm.id);
       if (!here()) return;
       if (loaded.data.relation.version !== d.osm.version) {
-        box.innerHTML = '<div>La relazione è cambiata su OSM dopo l\'ultimo controllo. Riprova fra un\'ora, quando il sito l\'avrà controllata di nuovo.</div>';
+        box.innerHTML = CHANGED;
         return;
       }
       wait("Cerco il percorso delle due direzioni…");
@@ -663,14 +679,15 @@
     box.innerHTML = `${incomplete ? '<div class="ptv2-warn"><b>Risultato incompleto.</b> Il percorso non è tutto ricostruibile: prima di caricare il file inserisci in JOSM le strade giuste nei punti qui sotto.</div>' : ""}
       <ul class="trips">${r.trips.map((t, n) => `<li style="--c:${TRIP_COLOR[n]}"><b>${names[n]}</b> ${esc(t.from || "?")} → ${esc(t.to || "?")}<small>${metres(Math.round(t.length))}, ${plural(stopCount(t.stops), "fermata", "fermate")}</small></li>`).join("")}</ul>
       <div class="editors"><button type="button" class="ed primary" data-osc>${incomplete ? "Scarica .osc Incompleto" : "Scarica .osc"}</button></div>
-      ${r.roles || r.circular ? "" : `<div class="small-note">${two ? "I membri non dicono la direzione: dalle fermate sembrano esserci tutte e due." : "La relazione descrive una direzione sola: il file aggiorna questa."}
-        <button type="button" class="more" data-single="${two}">${two ? "Tieni Una Direzione" : "Aggiungi Il Ritorno"}</button></div>`}
       ${done.length ? `<div class="small-note">Corretto: ${done.join("; ")}.${r.repaired.length ? ' <button type="button" class="more" data-fixed>Mostra</button>' : ""}</div>` : ""}
       ${r.warnings.length ? `<ul class="issues">${r.warnings.map((w, i) => `<li style="--c:${COLOR[w.code === "gap" ? "error" : "warning"]}"><span class="lv"></span><span class="tx">${esc(w.text)}</span>
         ${places(w) ? `<button type="button" data-warning="${i}">Mostra</button>` : ""}</li>`).join("")}</ul>` : ""}
-      ${r.stops.length > 1 ? `<details class="termini"${termini ? " open" : ""}><summary>Capolinea sbagliati?</summary><label>Partenza <select>${options(0)}</select></label><label>Arrivo <select>${options(1)}</select></label>
+      ${r.stops.length > 1 ? `<details class="termini"${termini ? " open" : ""}><summary>Percorso sbagliato?</summary>
+        ${r.roles || r.circular ? "" : `<div>${two ? "Dalle fermate sembrano esserci tutte e due le direzioni." : "La relazione descrive una direzione sola."}
+          <button type="button" class="more" data-single="${two}">${two ? "Tieni Una Direzione" : "Aggiungi Il Ritorno"}</button></div>`}
+        <label>Partenza <select>${options(0)}</select></label><label>Arrivo <select>${options(1)}</select></label>
         <button type="button" class="more" data-again>Rifai Il Percorso</button></details>` : ""}
-      <details><summary>Come caricarlo su OSM</summary><ol class="small-note muted"><li>Apri il file .osc in JOSM e scarica i membri incompleti delle relazioni.</li><li>Controlla ${two ? "le due direzioni" : "la relazione"}: percorso, fermate e nomi.</li><li>Carica da JOSM, con un commento che spiega la conversione.</li></ol></details>`;
+      ${howTo}`;
     box.querySelectorAll("[data-warning]").forEach((b) => b.addEventListener("click", () => showPlaces(places(r.warnings[b.dataset.warning]))));
     box.querySelector("[data-fixed]")?.addEventListener("click", () => showPlaces(r.repaired.map((x) => x.at)));
     const picks = box.querySelectorAll(".termini select");
@@ -683,18 +700,46 @@
       if (l[0] !== l[1]) convert(d, box, loaded, { ...choice, termini: l });
     });
     box.querySelector("[data-single]")?.addEventListener("click", (e) => convert(d, box, loaded, { single: e.currentTarget.dataset.single === "true" }));
-    box.querySelector("[data-osc]").addEventListener("click", () => {
-      const a = document.createElement("a");
-      a.href = URL.createObjectURL(new Blob([r.osc], { type: "application/xml" }));
-      a.download = `ptv2-r${d.osm.id}${incomplete ? "-incompleto" : ""}.osc`;
-      a.click();
-      setTimeout(() => URL.revokeObjectURL(a.href), 60000);
-    });
+    box.querySelector("[data-osc]").addEventListener("click", () => save(r.osc, `ptv2-r${d.osm.id}${incomplete ? "-incompleto" : ""}.osc`));
+  }
+  const howTo = `<details><summary>Come caricarlo su OSM</summary><ol class="small-note muted"><li>Apri il file .osc in JOSM e scarica i membri incompleti.</li>
+    <li>Controlla percorso, fermate e nomi.</li><li>Carica da JOSM, con un commento che spiega la modifica.</li></ol></details>`;
+  function save(osc, name) {
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([osc], { type: "application/xml" }));
+    a.download = name;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+  }
+
+  // ---------------------------------------------------------------- correzioni semplici (fix.js)
+  async function openFix(d) {
+    const box = openFocus(d, "Correzioni", "[data-fix]");
+    box.innerHTML = '<div class="muted" role="status">Scarico la relazione da OpenStreetMap…</div>';
+    try {
+      const { data } = await window.PTV2.load(d.osm.id);
+      if (!box.isConnected) return; // intanto si può tornare indietro o chiudere
+      if (data.relation.version !== d.osm.version) { box.innerHTML = CHANGED; return; }
+      const r = window.FIX.fix(data), left = r.left.map((x) => `<li style="--c:${COLOR.warning}"><span class="lv"></span><span class="tx">${esc(x)}</span></li>`).join("");
+      box.innerHTML = r.changes.length ? `<ul class="issues">${r.changes.map((x) => `<li style="--c:${COLOR.same}"><span class="lv"></span><span class="tx">${esc(x)}</span></li>`).join("")}${left}</ul>
+        <div class="editors"><button type="button" class="ed primary" data-osc>Scarica .osc</button></div>
+        <div class="small-note muted">Gli altri problemi della relazione restano da sistemare a mano.</div>${howTo}`
+        : `<div>Qui non c'è niente che si possa correggere in automatico.</div>${left ? `<ul class="issues">${left}</ul>` : ""}`;
+      if (!r.changes.length) return;
+      map.getSource("sel-line").setData(fc([{ type: "Feature", properties: { color: TRIP_COLOR[0] }, geometry: { type: "MultiLineString", coordinates: r.lines } }]));
+      fitPoints(r.lines.flat());
+      box.querySelector("[data-osc]").addEventListener("click", () => save(r.osc, `correzioni-r${d.osm.id}.osc`));
+    } catch (err) {
+      if (!box.isConnected) return;
+      if (!(err instanceof window.PTV2.Refusal)) console.error(err);
+      box.innerHTML = err instanceof window.PTV2.Refusal ? `<div>${esc(err.message)}</div>` : "<div>OpenStreetMap non risponde, riprova fra poco.</div>";
+    }
   }
 
   function wire(d) {
     const box = document.getElementById("sheet-body");
     box.querySelector("[data-convert]")?.addEventListener("click", () => convert(d, openFocus(d, "Conversione In PTv2", "[data-convert]")));
+    box.querySelector("[data-fix]")?.addEventListener("click", () => openFix(d));
     box.querySelectorAll("[data-master]").forEach((b) => b.addEventListener("click", () => openMaster(d, Number(b.dataset.master))));
     box.querySelectorAll("[data-issue]").forEach((b) => b.addEventListener("click", () => showPlaces(d.issues[b.dataset.issue].at)));
     box.querySelectorAll("[data-stop]").forEach((li) => li.addEventListener("click", () => { const s = d.stops[li.dataset.stop]; showPlaces([s.at || s.fat]); }));

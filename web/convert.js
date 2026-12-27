@@ -670,5 +670,6 @@
   }
   const fetchRoads = (b) => get(`/map.json?bbox=${b.map((v) => v.toFixed(6)).join(",")}`);
 
-  root.PTV2 = { Refusal, convert, load, fetchRoads, parse, oneway, sameName, stopName };
+  root.PTV2 = { Refusal, convert, load, fetchRoads, parse, oneway, sameName, stopName,
+    kit: { STOP_ROLE, ROAD, isStop, metres, toSegment, lengthOf, inOrder, points, relationXML } }; // per fix.js
 })(typeof window === "undefined" ? module.exports : window);
