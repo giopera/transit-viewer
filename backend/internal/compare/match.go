@@ -194,6 +194,7 @@ func (s *Source) find(q *query) *candidate {
 			if !l.sameRef || c.sim < 0.7 || len(pt.Stops) < 3 {
 				continue
 			}
+			c.pairs = align(q.stops, s.stopsOf(pt), radius) // the only stop, if there is one
 		} else {
 			c.pairs = align(q.stops, s.stopsOf(pt), radius)
 			n, m := float64(len(q.stops)), float64(len(pt.Stops))

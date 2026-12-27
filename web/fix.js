@@ -214,10 +214,10 @@
   }
   const GOOD = /^(stop|platform)(_entry_only|_exit_only)?$/;
 
-  /* data come per la conversione. Dà { changes: [testo], left: [testo], lines, stops, osc } oppure, se non
+  /* data come per la conversione. Dà { changes: [testo], codes: [problemi corretti], left: [testo], lines, stops, osc } oppure, se non
      c'è niente da correggere, changes vuoto. */
   function fix(data) {
-    const { relation } = data, p = read(data), tags = { ...relation.tags }, changes = [], left = [];
+    const { relation } = data, p = read(data), tags = { ...relation.tags }, changes = [], codes = [], left = [];
     const v2 = tags["public_transport:version"] === "2";
     const roled = p.path.filter((w) => ["forward", "backward"].includes(w.m.role));
     if (roled.length && !v2) throw new C.Refusal("Andata e ritorno sono nella stessa relazione: va convertita in PTv2, non riordinata.");
@@ -228,6 +228,7 @@
     const spurs = breaks(path) ? doubled(path) : null;
     if (spurs) {
       changes.push(plural(spurs.length - path.length, "strada percorsa avanti e indietro ora è elencata due volte", "strade percorse avanti e indietro ora sono elencate due volte"));
+      codes.push("spur");
       path = spurs;
     }
     const groups = parts(path), before = breaks(path);
@@ -236,6 +237,7 @@
       if (sorted && breaks(sorted) < before) {
         const moved = sorted.filter((w, i) => w !== path[i]).length;
         path = sorted;
+        codes.push("unsorted");
         changes.push(`Strade rimesse in fila (${plural(moved, "membro spostato", "membri spostati")})`);
       } else left.push("Le strade non formano un percorso unico: vanno ordinate a mano.");
     } else if (groups.length === 1) {
@@ -243,7 +245,7 @@
       if (line.length === 1 && p.mode !== "ferry") {
         const wrong = disorder(stops, line[0], limit), back = path.slice().reverse();
         if (wrong > 2 && disorder(stops, line[0].slice().reverse(), limit) < wrong / 2) {
-          if (against(back) <= against(path)) { path = back; changes.push("Percorso girato: ora segue le fermate, dalla partenza all'arrivo"); }
+          if (against(back) <= against(path)) { path = back; codes.push("path_reversed"); changes.push("Percorso girato: ora segue le fermate, dalla partenza all'arrivo"); }
           else left.push("Il percorso sembra al contrario, ma girandolo si andrebbe contromano.");
         }
       }
@@ -262,6 +264,7 @@
       // Se le fermate ai capi andavano d'accordo con from e to e poi non più, l'ordine giusto era un altro.
       if (moved && ends(next) >= ends(stops) && next.some((s, i) => s !== stops[i])) {
         stops = next;
+        codes.push("stop_order");
         changes.push(plural(moved, "fermata rimessa al suo posto", "fermate rimesse al loro posto"));
       }
     }
@@ -269,14 +272,17 @@
     // Ruoli.
     let roles = 0;
     stops = stops.map((s) => { if (GOOD.test(s.m.role)) return s; roles++; return { ...s, m: { ...s.m, role: stopRole(s) } }; });
+    if (roles) codes.push("bad_role");
     if (roles) changes.push(plural(roles, "ruolo di fermata corretto", "ruoli di fermata corretti"));
     if (roled.length) {
+      codes.push("direction_roles");
       path = path.map((w) => (roled.some((x) => x.m === w.m) ? { ...w, m: { ...w.m, role: "" } } : w));
       changes.push(plural(roled.length, "ruolo forward o backward tolto", "ruoli forward o backward tolti"));
     }
 
     // Tag.
     if (/^([0-9a-f]{3}|[0-9a-f]{6})$/i.test(tags.colour || "")) {
+      codes.push("bad_colour");
       tags.colour = `#${tags.colour}`;
       changes.push(`Colore: ${tags.colour}`);
     }
@@ -285,10 +291,12 @@
     if (whole && tags.from && tags.to && C.sameName(tags.from, b) && C.sameName(tags.to, a) && !C.sameName(tags.from, a) && !C.sameName(tags.to, b)) {
       const old = [tags.from, tags.to];
       [tags.to, tags.from] = old;
+      codes.push("from_to_swapped");
       if (tags.name) tags.name = tags.name.replace(/^(.*?)(\S.*?)(\s*(?:=>|→|->)\s*)(.+)$/, (all, head, x, arrow, y) => (`${head}${x}`.endsWith(old[0]) && y === old[1] ? `${`${head}${x}`.slice(0, -old[0].length)}${old[1]}${arrow}${old[0]}` : all));
       changes.push(`Partenza e arrivo scambiati: ${tags.from} → ${tags.to}`);
     } else if (whole && (!tags.from || !tags.to) && C.stopName(stops[0]) && C.stopName(stops[stops.length - 1])) {
       tags.from ||= a; tags.to ||= b;
+      codes.push("no_from_to");
       changes.push(`Partenza e arrivo dalle fermate: ${tags.from} → ${tags.to}`);
     }
 
@@ -300,7 +308,7 @@
       else members.push(slot === "stop" ? halts.shift() : slot);
     });
     const osc = `<?xml version="1.0" encoding="UTF-8"?>\n<osmChange version="0.6" generator="transit.giope.re">\n  <modify>\n${relationXML(relation.id, relation.version, members, tags)}  </modify>\n</osmChange>\n`;
-    return { changes, left, lines: drawn, stops, members, tags, osc };
+    return { changes, codes, left, lines: drawn, stops, members, tags, osc };
   }
 
   // Le way in fila, pezzo per pezzo. Fra i percorsi possibili si sceglie quello che segue

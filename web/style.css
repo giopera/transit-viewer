@@ -1,26 +1,9 @@
 /* Stili del solo sito; quelli comuni sono in ui.css. */
 
 /* ---------- legenda */
-.lg-item .swatch { background: var(--c); }
-.lg-item .swatch.no_data { border: 1.5px solid #7b8a9e; }
-.lg-item .swatch.feed_only { display: grid; place-items: center; color: #fff; }
-.lg-item .swatch.feed_only::before { content: ""; width: 8px; height: 8px; background: linear-gradient(currentColor 0 0) center / 100% 2px no-repeat, linear-gradient(currentColor 0 0) center / 2px 100% no-repeat; }
-.lg-item .icon.kind { width: 18px; height: 18px; color: var(--muted); transition: opacity .15s, transform .15s; }
-.lg-item .swatch.ring { border: 3px solid; background: none; }
 .lg-item .swatch.scheme { display: grid; place-items: center; border-radius: 4px; background: var(--raised); box-shadow: inset 0 0 0 1px var(--muted); color: var(--fg); font-size: 9px; font-weight: 700; line-height: 1; }
-.pie-details .sw.ring { border: 2px solid; }
 .issue-filter { display: block; margin: 4px 8px 8px; color: var(--muted); font-size: 12.5px; font-weight: 600; }
 .issue-filter select { display: block; width: 100%; margin-top: 4px; padding: 7px 8px; border: 1px solid var(--line); border-radius: 10px; background: var(--field); color: var(--fg); font: inherit; font-size: 13.5px; font-weight: 400; }
-
-.lg-group { border-top: 1px solid var(--line); }
-.lg-group > .lg-title { margin: 0; }
-.lg-group .lg-scope { margin-left: auto; }
-.lg-group summary { display: flex; align-items: center; gap: 8px; padding: 9px 8px; color: var(--muted); font-size: 12.5px; font-weight: 600; cursor: pointer; }
-.lg-group summary::before { content: "›"; width: 8px; font-size: 16px; line-height: 1; transition: transform .15s; }
-.lg-group[open] summary::before { transform: rotate(90deg); }
-.lg-group summary::-webkit-details-marker { display: none; }
-.lg-group .flag { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }
-.lg-group .flag[hidden] { display: none; }
 
 /* ---------- dettagli */
 .popup .links { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 8px; font-size: 13px; }
@@ -30,7 +13,7 @@
 .popup h4 { margin: 16px 0 4px; font-size: 14px; }
 .popup .badge.health { color: var(--fg); background: none; box-shadow: inset 0 0 0 2px var(--c); }
 .popup .small-note { margin-top: 10px; font-size: 12.5px; }
-.ref { display: inline-block; min-width: 26px; margin-right: 7px; padding: 0 7px; border-radius: 6px; background: var(--c, var(--accent)); color: var(--on, #fff); text-align: center; font-weight: 700; }
+.ref { display: inline-block; flex: none; max-width: 50%; min-width: 26px; overflow-wrap: anywhere; margin-right: 7px; padding: 0 7px; border-radius: 6px; background: var(--c, var(--accent)); color: var(--on, #fff); text-align: center; font-weight: 700; }
 
 .issues { margin: 0; padding: 0; list-style: none; }
 .issues li { display: flex; gap: 9px; padding: 7px 0; border-bottom: 1px solid var(--line); font-size: 13.5px; }
@@ -57,7 +40,7 @@
 
 /* ---------- vista a parte (da PTv1 a PTv2, route_master): solo la relazione, con la scheda a sinistra */
 .focused .panel, .focused .maplibregl-marker { display: none; }
-@media (min-width: 721px) {
+@media (min-width: 1001px) {
   .focused .sheet { left: var(--gap); right: auto; }
   .focused .maplibregl-ctrl-top-right { right: 2px; }
   .focused .maplibregl-ctrl-scale { margin-right: 10px; }
@@ -79,8 +62,17 @@
 #focus ol { padding-left: 18px; }
 
 .choices { margin: 8px 0 0; padding: 0; list-style: none; }
-.choices button { display: flex; align-items: center; gap: 4px; width: 100%; padding: 7px 4px; border: 0; border-bottom: 1px solid var(--line); background: none; color: var(--fg); font: inherit; font-size: 13.5px; text-align: left; cursor: pointer; }
-.choices button:hover { background: var(--hover); }
+.choices li { border-bottom: 1px solid var(--line); }
+.choices :is(button, summary) { display: flex; align-items: center; gap: 4px; width: 100%; min-height: 44px; padding: 6px 4px; border: 0; background: none; color: var(--fg); font: inherit; font-size: 13.5px; text-align: left; cursor: pointer; }
+.choices :is(button, summary):hover { background: var(--hover); }
+.choices .tx { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.choices small { display: block; color: var(--muted); font-size: 12.5px; }
+.choices details { margin: 0; padding: 0; border: 0; }
+.choices summary { font-weight: 400; }
+.choices summary::-webkit-details-marker { display: none; }
+.choices summary::after { content: "›"; padding: 0 6px; color: var(--muted); font-size: 16px; }
+.choices details[open] summary::after { transform: rotate(90deg); }
+.choices details button { padding-left: 34px; }
 
 /* ---------- fonti */
 .flags { display: flex; flex-wrap: wrap; gap: 4px; margin: 5px 0 0; }

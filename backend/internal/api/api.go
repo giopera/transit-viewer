@@ -26,7 +26,7 @@ import (
 )
 
 // Version of the API, reported by / and /v1/status.
-const Version = "0.2.0"
+const Version = "0.2.1"
 
 //go:embed openapi.json
 var openapiJSON []byte
