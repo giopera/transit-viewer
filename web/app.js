@@ -485,7 +485,7 @@
     map.getSource("sel-issues").setData(empty);
     // Le altre linee si fanno da parte: trasparenti, ma tutte grigie, così i colori non si mescolano.
     for (const id of LINE_LAYERS) {
-      map.setPaintProperty(id, "line-opacity", d ? 0.25 : 1);
+      map.setPaintProperty(id, "line-opacity", d ? 0.1 : 1);
       map.setPaintProperty(id, "line-color", d ? NO_DATA_EDGE : lineColor[id]);
     }
     const url = new URL(location.href);
