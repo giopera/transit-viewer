@@ -28,7 +28,7 @@ import (
 
 // ModelVersion must grow when the checks change: the results are computed
 // again, and what the new checks find is not announced as new.
-const ModelVersion = 2
+const ModelVersion = 3
 
 // Build is the state of the last run.
 type Build struct {
