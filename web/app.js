@@ -166,8 +166,8 @@
   function updateFiltered() {
     UI.setFiltered(!!issueEl.value || !ALL_KEYS.every((k) => enabled.has(k)), showAll);
   }
-  legendGroup("Confronto Orario", "m:", MATCH, (c, t) => UI.swatch(c, MARK[t]), { ring: "anello esterno", scope: "in Italia" });
-  legendGroup("Controllo Su OSM", "h:", CHECKS, (c, t) => UI.ring(c, RING[t]), { ring: "anello interno" });
+  legendGroup("Confronto Orario", "m:", MATCH, (c, t) => UI.swatch(c, MARK[t]), { ring: "Anello Esterno", scope: "in Italia" });
+  legendGroup("Controllo Su OSM", "h:", CHECKS, (c, t) => UI.ring(c, RING[t]), { ring: "Anello Interno" });
   legendGroup("Schema Su OSM", "s:", SCHEMES, (c) => `<span class="swatch scheme">${c}</span>`, { open: false });
   legendGroup("Mezzo", "k:", MODES, (c, t, path) => `<svg class="icon kind" viewBox="0 0 24 24" aria-hidden="true"><path d="${path}"/></svg>`, { open: false });
   updateFiltered();
@@ -477,7 +477,7 @@
     const m = MATCH.filter(([t]) => counts[t]).map(([t, , n]) => row(UI.swatch(COLOR[t], MARK[t]), n, counts[t])).join("");
     const h = HEALTH.filter(([t]) => health[t]).map(([t, , n]) => row(UI.ring(pieHealth(t), RING[t]), n, health[t])).join("");
     const head = (text) => `<tr class="ring-name"><td colspan="3">${text}</td></tr>`;
-    return `<div class="pie-details"><b>${plural(total, "linea", "linee")}</b><table>${head("Anello esterno: confronto con l'orario")}${m}${head("Anello interno: controllo su OSM")}${h}</table>
+    return `<div class="pie-details"><b>${plural(total, "linea", "linee")}</b><table>${head("Anello Esterno: Confronto Orario")}${m}${head("Anello Interno: Controllo Su OSM")}${h}</table>
       <div class="hint">Clic per ingrandire</div></div>`;
   }
 
